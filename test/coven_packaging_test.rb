@@ -1,15 +1,15 @@
 require "fileutils"
-require "json"
 require "minitest/autorun"
-require "open3"
 require "pathname"
-require "rbconfig"
-require "shellwords"
 require "tmpdir"
 
 module CovenPackagingSandbox
   class InstallPath < Pathname
-    def install(*files)
+    def /(other)
+      self.class.new(super)
+    end
+
+    def install(files)
       FileUtils.mkdir_p(self)
       files.each { |file| FileUtils.mv(file, self) }
     end
@@ -17,31 +17,47 @@ module CovenPackagingSandbox
 
   class Formula
     class << self
-      attr_accessor :python_opt_bin
+      attr_accessor :openssl_prefix, :formula_revision
 
       def desc(*args); end
       def homepage(*args); end
       def url(*args); end
       def version(*args); end
       def license(*args); end
-      def revision(*args); end
-      def depends_on(*args); end
+      def revision(value) = self.formula_revision = value
       def test; end
 
-      def [](name)
-        raise "unexpected dependency #{name}" unless name == "python@3.13"
+      def dependencies = @dependencies ||= []
+      def depends_on(dependency) = dependencies << dependency
 
-        Struct.new(:opt_bin).new(python_opt_bin)
+      def [](name)
+        raise "unexpected dependency #{name}" unless name == "openssl@3"
+
+        Struct.new(:opt_prefix).new(openssl_prefix)
       end
     end
 
-    attr_reader :bin, :libexec, :opt_bin, :opt_libexec
+    attr_reader :bin, :libexec, :pkgshare, :commands, :openssl_dir
 
     def initialize(root)
-      @bin = InstallPath.new(root/"installed bin")
-      @libexec = InstallPath.new(root/"private libexec")
-      @opt_bin = root/"stable opt"/"bin"
-      @opt_libexec = root/"stable opt"/"libexec"
+      @prefix = root
+      @bin = InstallPath.new(root/"bin")
+      @libexec = InstallPath.new(root/"libexec")
+      @pkgshare = InstallPath.new(root/"share/coven")
+      @commands = []
+    end
+
+    def std_cargo_args
+      ["--locked", "--path", ".", "--root", @prefix.to_s]
+    end
+
+    def system(*args)
+      @commands << args
+      @openssl_dir = ENV.fetch("OPENSSL_DIR")
+      # Stand in for Cargo's compiled output; no runner or source launcher exists.
+      FileUtils.mkdir_p(bin)
+      (bin/"coven").binwrite("\x7fELFnative executable sentinel\x00")
+      (bin/"coven").chmod(0755)
     end
   end
 
@@ -54,82 +70,55 @@ class CovenPackagingTest < Minitest::Test
     @tmp = Dir.mktmpdir("coven packaging ")
     root = Pathname.new(@tmp)/"prefix with spaces ' $;"
     @formula = CovenPackagingSandbox::Coven.new(root)
-    @home = root/"separate home"
-    @cwd = root/"working directory"
-    @misleading_path = root/"misleading path"
-    python_bin = root/"python stable opt"/"bin"
-    [@formula.bin, @formula.opt_libexec.dirname, @home, @cwd, @misleading_path, python_bin].each do |path|
-      FileUtils.mkdir_p(path)
+    @source = Pathname.new(@tmp)/"source"
+    @openssl_prefix = root/"openssl stable opt"
+    CovenPackagingSandbox::Formula.openssl_prefix = @openssl_prefix
+    @original_openssl_dir = ENV["OPENSSL_DIR"]
+    ENV["OPENSSL_DIR"] = "/unrelated inherited openssl"
+
+    %w[interactive-demo custom-example].each do |name|
+      example = @source/"examples"/name
+      FileUtils.mkdir_p(example)
+      (example/"example.json").write("{\"name\":\"#{name}\"}\n")
+      (example/"goal.md").write("Packaged #{name} goal\n")
     end
-    CovenPackagingSandbox::Formula.python_opt_bin = python_bin
-    probe = <<~RUBY
-      STDOUT.write(JSON.generate(
-        "args" => ARGV, "coven_home" => ENV["COVEN_HOME"],
-        "command" => ENV["COVEN_COMMAND"], "home" => ENV["HOME"], "cwd" => Dir.pwd
-      ))
-      STDERR.write("declared python probe\n")
-      exit 37
-    RUBY
-    python = python_bin/"python3.13"
-    python.write("#!/bin/sh\nexec #{Shellwords.escape(RbConfig.ruby)} --disable=gems -rjson -e #{Shellwords.escape(probe)} \"$@\"\n")
-    python.chmod(0755)
-    %w[python3 python3.13].each do |name|
-      trap = @misleading_path/name
-      trap.write("#!/bin/sh\nexit 97\n")
-      trap.chmod(0755)
-    end
-    source = root/"source"
-    %w[bin runner examples].each { |name| FileUtils.mkdir_p(source/name) }
-    (source/"runner/coven.py").write("runner sentinel\n")
-    %w[README.md LICENSE].each { |name| (source/name).write(name) }
-    Dir.chdir(source) { @formula.install }
-    File.symlink(@formula.libexec, @formula.opt_libexec)
+    Dir.chdir(@source) { @formula.install }
   end
 
   def teardown
+    ENV["OPENSSL_DIR"] = @original_openssl_dir
     FileUtils.remove_entry(@tmp) if @tmp
   end
 
-  def test_resources_and_executable_wrapper_are_installed
-    assert_equal 0755, (@formula.bin/"coven").stat.mode & 0777
-    %w[bin runner examples README.md LICENSE].each do |name|
-      assert (@formula.libexec/name).exist?, name
-    end
+  def test_native_build_dependencies_replace_python
+    dependencies = CovenPackagingSandbox::Coven.dependencies
+    assert_includes dependencies, { "rust" => :build }
+    assert_includes dependencies, { "pkgconf" => :build }
+    assert_includes dependencies, "openssl@3"
+    assert_includes dependencies, "kitsune"
+    refute dependencies.any? { |dependency| dependency.to_s.include?("python") }
+    assert_equal 2, CovenPackagingSandbox::Coven.formula_revision
   end
 
-  def test_callback_precedence_and_empty_values_with_misleading_python_path
-    public_path = "/public launcher ' $;/coven"
-    explicit = "/explicit callback ' $;/coven"
-    [[nil, nil, @formula.opt_bin/"coven"], [nil, public_path, public_path],
-     [explicit, public_path, explicit], ["", public_path, public_path],
-     [nil, "", @formula.opt_bin/"coven"], ["", "", @formula.opt_bin/"coven"],
-     ["", nil, @formula.opt_bin/"coven"], [explicit, "", explicit]].each do |command, public, expected|
-      assert_wrapper({ "COVEN_COMMAND" => command, "ARCANA_PUBLIC_COVEN" => public },
-                     @formula.opt_libexec, expected, @misleading_path.to_s)
-    end
+  def test_build_uses_standard_locked_cargo_install_and_brew_openssl
+    assert_equal [["cargo", "install", *@formula.std_cargo_args]], @formula.commands
+    assert_equal @openssl_prefix.to_s, @formula.openssl_dir
   end
 
-  def test_home_hints_and_empty_home_with_minimal_system_path
-    [nil, "", "/custom home ' $;"].each do |home|
-      expected = home.nil? || home.empty? ? @formula.opt_libexec : home
-      assert_wrapper({ "COVEN_HOME" => home }, expected, @formula.opt_bin/"coven", "/usr/bin:/bin")
-    end
+  def test_installs_cargo_binary_without_a_wrapper_or_legacy_runner
+    binary = @formula.bin/"coven"
+    assert_equal "\x7fELFnative executable sentinel\x00", binary.binread
+    assert_equal 0755, binary.stat.mode & 0777
+    refute (@formula.libexec/"runner").exist?
+    refute (@source/"runner").exist?
+    refute (@source/"bin/coven").exist?
   end
 
-  private
-
-  def assert_wrapper(overrides, expected_home, expected_command, path)
-    args = ["argument with spaces", "", "'quoted'", '$(exit 91); * & | < > "$HOME"', "line\nbreak"]
-    environment = { "HOME" => @home.to_s, "PATH" => path }.merge(overrides)
-    out, err, status = Open3.capture3(environment, (@formula.bin/"coven").to_s, *args,
-                                     chdir: @cwd.to_s, unsetenv_others: true)
-    assert_equal 37, status.exitstatus
-    assert_equal "declared python probe\n", err
-    result = JSON.parse(out)
-    assert_equal ["#{expected_home}/runner/coven.py", *args], result.fetch("args")
-    assert_equal expected_home.to_s, result.fetch("coven_home")
-    assert_equal expected_command.to_s, result.fetch("command")
-    assert_equal @home.to_s, result.fetch("home")
-    assert_equal @cwd.realpath.to_s, result.fetch("cwd")
+  def test_examples_are_installed_beside_native_prefix
+    %w[interactive-demo custom-example].each do |name|
+      example = @formula.pkgshare/"examples"/name
+      assert_equal "{\"name\":\"#{name}\"}\n", (example/"example.json").read
+      assert_equal "Packaged #{name} goal\n", (example/"goal.md").read
+    end
   end
 end
