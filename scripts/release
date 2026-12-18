@@ -618,7 +618,7 @@ def main() -> int:
     validate_ecosystem_manifest(tap_dir)
 
     if not dry_run:
-        ensure_clean(tap_dir, "homebrew-jamal-arcana", allow_dirty=args.allow_dirty)
+        ensure_clean(tap_dir, "homebrew-arcana", allow_dirty=args.allow_dirty)
 
     updated_paths: list[Path] = []
     if requested_cask and args.mind_weaver_app:

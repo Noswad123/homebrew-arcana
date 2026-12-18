@@ -1,16 +1,19 @@
-# Homebrew Jamal Arcana
+# Homebrew Arcana
 
 Homebrew tap for Jamal Arcana tools.
+
+The canonical tap is `Noswad123/arcana` (`homebrew-arcana` on GitHub).
+Existing `Noswad123/jamal-arcana` installations require a per-machine migration;
+the repository rename does not update installed package state by itself. See the
+[tap rename runbook](docs/operations/tap-rename.md) before adding the new tap.
 
 This tap supports macOS Homebrew and personal Linuxbrew installs. On Linux,
 `arcana` installs formulae and automatically skips macOS-only casks.
 
-The approved update policy is latest pushed upstream `main` via Homebrew HEAD
-for all ten required CLI formulae, including Arcana. The manager, manifest, and
-formula changes are being coordinated; the commands below require that policy
-to be published in the tap first. Editing this checkout alone neither publishes
-it nor updates an installed Arcana. See [Update behavior](#update-behavior) for
-bootstrap, migration, and compatibility boundaries.
+The update policy is latest pushed upstream `main` via Homebrew HEAD for all ten
+required CLI formulae, including Arcana. Updating a checkout does not update an
+installed Arcana. See [Update behavior](#update-behavior) for bootstrap, migration,
+and compatibility boundaries.
 
 ## Install
 
@@ -19,7 +22,7 @@ manifest. For an existing stable Arcana, use the bootstrap guidance under
 [Update behavior](#update-behavior) instead of installing HEAD over it:
 
 ```bash
-brew install --HEAD Noswad123/jamal-arcana/arcana
+brew install --HEAD Noswad123/arcana/arcana
 arcana install
 arcana update
 ```
@@ -56,7 +59,7 @@ eval "$($HOME/.linuxbrew/bin/brew shellenv)"
 Then install Arcana and the managed CLI tools:
 
 ```bash
-brew install --HEAD Noswad123/jamal-arcana/arcana
+brew install --HEAD Noswad123/arcana/arcana
 arcana install
 ```
 
@@ -105,7 +108,7 @@ Or install tools individually (initial installs, after the HEAD formulae are
 published; use Arcana for existing stable-to-HEAD migrations):
 
 ```bash
-brew tap Noswad123/jamal-arcana
+brew tap Noswad123/arcana
 brew install --HEAD arcana
 brew install --HEAD coven
 brew install --HEAD djinn
@@ -122,17 +125,17 @@ brew install --cask mind-weaver
 Or install directly:
 
 ```bash
-brew install --HEAD Noswad123/jamal-arcana/arcana
-brew install --HEAD Noswad123/jamal-arcana/coven
-brew install --HEAD Noswad123/jamal-arcana/djinn
-brew install --HEAD Noswad123/jamal-arcana/kitsune
-brew install --HEAD Noswad123/jamal-arcana/mw
-brew install --HEAD Noswad123/jamal-arcana/numen # macOS only
-brew install --HEAD Noswad123/jamal-arcana/wisp
-brew install --HEAD Noswad123/jamal-arcana/waystone
-brew install --HEAD Noswad123/jamal-arcana/wyrm
-brew install --HEAD Noswad123/jamal-arcana/yggdrasil # provides the ygg command
-brew install --cask Noswad123/jamal-arcana/mind-weaver
+brew install --HEAD Noswad123/arcana/arcana
+brew install --HEAD Noswad123/arcana/coven
+brew install --HEAD Noswad123/arcana/djinn
+brew install --HEAD Noswad123/arcana/kitsune
+brew install --HEAD Noswad123/arcana/mw
+brew install --HEAD Noswad123/arcana/numen # macOS only
+brew install --HEAD Noswad123/arcana/wisp
+brew install --HEAD Noswad123/arcana/waystone
+brew install --HEAD Noswad123/arcana/wyrm
+brew install --HEAD Noswad123/arcana/yggdrasil # provides the ygg command
+brew install --cask Noswad123/arcana/mind-weaver
 ```
 
 ## Formulae
@@ -465,7 +468,7 @@ arcana update --dry-run
 arcana update
 arcana source status
 # Manual refresh of an already-linked HEAD install:
-brew upgrade --fetch-HEAD Noswad123/jamal-arcana/wisp
+brew upgrade --fetch-HEAD Noswad123/arcana/wisp
 ```
 
 **Bootstrap an older installed Arcana carefully.** It cannot acquire this policy
@@ -516,7 +519,7 @@ The pinned Rust crate currently reports **`mw 0.1.0`**, independently of Homebre
 version. Its help identifies it as the Rust port.
 
 Arcana's `update_channel: head` migrates a linked stable `mw` to HEAD and then
-runs `brew upgrade --fetch-HEAD Noswad123/jamal-arcana/mw` on every update;
+runs `brew upgrade --fetch-HEAD Noswad123/arcana/mw` on every update;
 rebuilding the immutable snapshot would not fetch newer code. For users who
 deliberately keep the stable spec outside Arcana's HEAD policy, a source
 commit/checksum change at the same package baseline must increment `revision`.
@@ -563,7 +566,7 @@ above first, not a blind `brew install --HEAD` over the linked stable keg.
 ```bash
 brew update
 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
-  brew upgrade --fetch-HEAD Noswad123/jamal-arcana/mw
+  brew upgrade --fetch-HEAD Noswad123/arcana/mw
 ~/.local/share/arcana/bin/mw todos sync --help
 ~/.local/share/arcana/bin/mw todos dashboard --help
 ```
@@ -604,14 +607,14 @@ Arcana-managed CLI installs use the HEAD policy above; the app and optional
 third-party helpers do not change channels.
 
 ```bash
-brew install Noswad123/jamal-arcana/mw
+brew install Noswad123/arcana/mw
 ```
 
 Optional external-editing helpers can improve the raw Markdown workflow, but the
 app must continue to work without them:
 
 ```bash
-brew install Noswad123/jamal-arcana/wisp
+brew install Noswad123/arcana/wisp
 brew install neovim
 brew install --cask kitty
 brew install --cask nikitabobko/tap/aerospace
@@ -767,7 +770,7 @@ After release, verify installation/update from the tap:
 brew update
 brew upgrade --cask mind-weaver
 # or, on a clean machine:
-brew install --cask Noswad123/jamal-arcana/mind-weaver
+brew install --cask Noswad123/arcana/mind-weaver
 ```
 
 ### First-time or auth troubleshooting

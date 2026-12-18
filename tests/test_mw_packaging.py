@@ -128,6 +128,7 @@ class MwPackagingTests(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
         manifest = json.loads(result.stdout)
+        self.assertEqual(manifest["tap"], "Noswad123/arcana")
         names = {"arcana", "coven", "djinn", "kitsune", "mw", "numen",
                  "waystone", "wisp", "wyrm", "yggdrasil"}
         paths = sorted((ROOT / "Formula").glob("*.rb"))
@@ -151,6 +152,39 @@ class MwPackagingTests(unittest.TestCase):
                 self.assertEqual(re.findall(r"(?m)^  head .+$", text), [
                     f'  head "https://github.com/{slug}.git", branch: "main"'
                 ])
+
+    def test_arcana_self_identity_and_release_aliases(self):
+        path = ROOT / "Formula" / "arcana.rb"
+        text = path.read_text()
+        self.assertEqual(re.findall(r"(?m)^  (?:homepage|url|head) .+$", text), [
+            '  homepage "https://github.com/Noswad123/homebrew-arcana"',
+            '  url "https://github.com/Noswad123/homebrew-arcana.git", branch: "main"',
+            '  head "https://github.com/Noswad123/homebrew-arcana.git", branch: "main"',
+        ])
+        self.assertIn('assert_match "Tap: Noswad123/arcana", shell_output("#{bin}/arcana list")', text)
+        with mock.patch.object(release, "run", side_effect=AssertionError("external command")):
+            formula = release.load_formula(path, ROOT.parent)
+            self.assertEqual(formula.repo_slug, "Noswad123/homebrew-arcana")
+            self.assertEqual(formula.repo_name, "homebrew-arcana")
+            for alias in ("arcana", "homebrew-arcana"):
+                self.assertEqual(release.selected_formulae([formula], [alias]), [formula])
+            with self.assertRaisesRegex(SystemExit, "unknown tool"):
+                release.selected_formulae([formula], ["homebrew-jamal-arcana"])
+        self.assertIn("arcana", release.NON_RELEASE_FORMULAE)
+        self.assertIn('ensure_clean(tap_dir, "homebrew-arcana", allow_dirty=args.allow_dirty)',
+                      (ROOT / "scripts" / "release").read_text())
+
+    def test_tap_rename_does_not_rewrite_upstream_or_app_identity(self):
+        # Parsing old upstream content must not silently canonicalize repository names.
+        old = '  homepage "https://github.com/Noswad123/homebrew-jamal-arcana"\n'
+        self.assertEqual(release.formula_repo_slug(old), "Noswad123/homebrew-jamal-arcana")
+        self.assertEqual(release.formula_repo_slug(FORMULA.read_text()), "Noswad123/mind-weaver")
+        cask = (ROOT / "Casks" / "mind-weaver.rb").read_text()
+        self.assertIn('url "https://github.com/Noswad123/mind-weaver-swift/releases/', cask)
+        for suffix in ("", ".plist", ".savedState"):
+            self.assertIn(f"jamal-arcana.MindWeaver{suffix}\"", cask)
+        self.assertFalse((ROOT / "tap_migrations.json").exists(),
+                         "A repository rename uses Homebrew's GitHub redirect handling, not a self-loop map")
 
     def test_release_preserves_all_formula_bodies_and_exactly_one_head(self):
         for source in sorted((ROOT / "Formula").glob("*.rb")):
