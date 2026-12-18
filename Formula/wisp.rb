@@ -4,6 +4,7 @@ class Wisp < Formula
   url "https://github.com/Noswad123/wisp.git", branch: "main"
   version "0.2.0-dev"
   license "MIT"
+  head "https://github.com/Noswad123/wisp.git", branch: "main"
 
   depends_on "go" => :build
   depends_on "fzf"

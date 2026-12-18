@@ -4,6 +4,7 @@ class Arcana < Formula
   url "https://github.com/Noswad123/homebrew-jamal-arcana.git", branch: "main"
   version "0.1.0-dev"
   license "MIT"
+  head "https://github.com/Noswad123/homebrew-jamal-arcana.git", branch: "main"
 
   on_linux do
     depends_on "ruby"

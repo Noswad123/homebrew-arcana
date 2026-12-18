@@ -5,8 +5,8 @@ import importlib.machinery
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -118,63 +118,94 @@ class MwPackagingTests(unittest.TestCase):
                     release.update_formula_file(formula, "v0.1.4", "a" * 64, dry_run=True)
             self.assertEqual(path.read_bytes(), original)
 
-    def test_arcana_only_upgrades_outdated_mw(self):
+    def test_all_required_formulae_have_main_head_and_matching_manifest_policy(self):
         ruby = shutil.which("ruby")
         if ruby is None:
-            self.skipTest("Ruby is required for the Arcana regression harness")
-        harness = r'''
-require "json"
-require "rbconfig" # Apple's system Ruby needs uname before isolating PATH.
-ENV["PATH"] = ""
-def system(*)
-  raise "unexpected external command"
-end
-ARGV.replace(["list", "--no-casks"])
-path = ENV.fetch("ARCANA_TEST_SCRIPT")
-# Skip only the polyglot shell launcher, not any Ruby definitions or dispatch.
-eval(File.read(path).split("#!ruby\n", 2).fetch(1), TOPLEVEL_BINDING, path)
-def brew_available?; false; end
-def capture(*); raise "unexpected external command"; end
-def outdated_names(kind)
-  raise "unexpected package kind" unless kind == "--formula"
-  @outdated
-end
-def formula_installed?(name); name == "mw"; end
-def run(*args, **)
-  @commands << args
-end
-data = manifest
-options = Options.new(dry_run: false, include_optional: false, include_casks: false)
-item = formula_items(data, options).find { |entry| item_name(entry) == "mw" }
-raise "mw must not refresh on every update" if reinstall_on_update?(item)
-installed = Set["mw"]
-@outdated = Set.new
-current = formula_update_target_names(data, options, installed)
-@commands = []
-upgrade_formulae(data, options, only_names: current)
-current_commands = @commands.dup
-@outdated = Set["mw"]
-outdated = formula_update_target_names(data, options, installed)
-missing = formula_update_target_names(data, options, Set.new)
-@commands = []
-upgrade_formulae(data, options, only_names: outdated)
-puts "ARCANA_TEST_RESULT=" + JSON.generate({
-  current: current.to_a, current_commands: current_commands,
-  outdated: outdated.to_a, missing: missing.to_a, commands: @commands
-})
+            self.skipTest("Ruby is required to parse the YAML manifest")
+        result = subprocess.run(
+            [ruby, "--disable=gems", "-rjson", "-ryaml", "-e",
+             "puts JSON.generate(YAML.load_file(ARGV.fetch(0)))", str(ROOT / "tools.yaml")],
+            capture_output=True, text=True, check=True,
+        )
+        manifest = json.loads(result.stdout)
+        names = {"arcana", "coven", "djinn", "kitsune", "mw", "numen",
+                 "waystone", "wisp", "wyrm", "yggdrasil"}
+        paths = sorted((ROOT / "Formula").glob("*.rb"))
+        self.assertEqual({path.stem for path in paths}, names)
+        self.assertEqual(len(manifest["formulae"]), len(names))
+        self.assertEqual({item["name"] for item in manifest["formulae"]}, names)
+        for item in manifest["formulae"]:
+            with self.subTest(name=item["name"]):
+                self.assertEqual(item["update_channel"], "head")
+                self.assertNotIn("reinstall_on_update", item)
+        mw = next(item for item in manifest["formulae"] if item["name"] == "mw")
+        self.assertIn("HEAD", mw["description"])
+        self.assertIn("stable remains a migration snapshot", mw["description"])
+        for item in (manifest["casks"] + manifest["optional"]["formulae"]
+                     + manifest["optional"]["casks"]):
+            self.assertNotIn("update_channel", item)
+        for path in paths:
+            with self.subTest(formula=path.stem):
+                text = path.read_text()
+                slug = release.formula_repo_slug(text)
+                self.assertEqual(re.findall(r"(?m)^  head .+$", text), [
+                    f'  head "https://github.com/{slug}.git", branch: "main"'
+                ])
+
+    def test_release_preserves_all_formula_bodies_and_exactly_one_head(self):
+        for source in sorted((ROOT / "Formula").glob("*.rb")):
+            with self.subTest(name=source.stem), tempfile.TemporaryDirectory() as directory:
+                original = source.read_text()
+                path = Path(directory) / source.name
+                path.write_text(original)
+                formula = release.load_formula(path, Path(directory))
+                with mock.patch.object(release, "run", side_effect=AssertionError("external command")):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        release.update_formula_file(formula, "v9.0.0", "a" * 64, dry_run=False)
+                        first = path.read_text()
+                        release.update_formula_file(formula, "v9.0.0", "a" * 64, dry_run=False)
+                self.assertEqual(path.read_text(), first)
+                self.assertEqual(re.findall(r"(?m)^  head .+$", first),
+                                 re.findall(r"(?m)^  head .+$", original))
+                self.assertEqual(re.findall(r"(?m)^  sha256 .+$", first),
+                                 [f'  sha256 "{"a" * 64}"'])
+                self.assertIn(f'  url "https://github.com/{formula.repo_slug}/archive/refs/tags/v9.0.0.tar.gz"', first)
+                self.assertNotRegex(first, r"(?m)^  (version|revision) ")
+                # Everything except stable version metadata must survive byte-for-byte.
+                metadata = r"(?m)^  (?:url|sha256|version|revision) [^\n]*\n"
+                self.assertEqual(re.sub(metadata, "", original), re.sub(metadata, "", first))
+
+    def test_release_insertion_without_license_preserves_nested_resources(self):
+        resource = '''  resource "assets" do
+    url "https://example.com/assets.tar.gz"
+    version "2.0.0"
+    sha256 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  end
 '''
-        env = dict(os.environ, ARCANA_PLATFORM="linux",
-                   ARCANA_TOOLS_YAML=str(ROOT / "tools.yaml"),
-                   ARCANA_TEST_SCRIPT=str(ROOT / "scripts" / "arcana"))
-        result = subprocess.run([ruby, "--disable=gems", "-e", harness],
-                                env=env, capture_output=True, text=True, check=True)
-        marker = "ARCANA_TEST_RESULT="
-        payload = next(line.removeprefix(marker) for line in result.stdout.splitlines()
-                       if line.startswith(marker))
-        self.assertEqual(json.loads(payload), {
-            "current": [], "current_commands": [], "outdated": ["mw"],
-            "missing": [], "commands": [["brew", "upgrade", "Noswad123/jamal-arcana/mw"]],
-        })
+        original = '''class Example < Formula
+  homepage "https://github.com/Noswad123/example"
+  url "https://github.com/Noswad123/example.git", branch: "main"
+  version "0.1.0-dev"
+  revision 7
+  # A comment mentioning head must not suppress insertion.
+''' + resource + "end\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.rb"
+            path.write_text(original)
+            formula = release.load_formula(path, Path(directory))
+            with mock.patch.object(release, "run", side_effect=AssertionError("external command")):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    release.update_formula_file(formula, "v0.1.1", "a" * 64, dry_run=False)
+            rewritten = path.read_text()
+            self.assertIn(resource, rewritten)
+            self.assertIn(
+                '  url "https://github.com/Noswad123/example/archive/refs/tags/v0.1.1.tar.gz"\n'
+                f'  sha256 "{"a" * 64}"\n'
+                '  head "https://github.com/Noswad123/example.git", branch: "main"\n',
+                rewritten,
+            )
+            self.assertEqual(len(re.findall(r"(?m)^  head ", rewritten)), 1)
+            self.assertNotRegex(rewritten, r"(?m)^  (version|revision|license) ")
 
 
 if __name__ == "__main__":

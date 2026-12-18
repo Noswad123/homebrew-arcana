@@ -3,6 +3,7 @@ class Numen < Formula
   homepage "https://github.com/Noswad123/numen"
   url "https://github.com/Noswad123/numen.git", branch: "main"
   version "0.1.0-dev"
+  head "https://github.com/Noswad123/numen.git", branch: "main"
 
   depends_on "rust" => :build
   depends_on :macos

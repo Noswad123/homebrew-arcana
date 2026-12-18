@@ -7,6 +7,7 @@ class Djinn < Formula
   version "0.1.0-dev"
   license "MIT"
   revision 2
+  head "https://github.com/Noswad123/djinn.git", branch: "main"
 
   depends_on "bun" => :build
   depends_on "rust" => :build

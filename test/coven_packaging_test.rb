@@ -22,6 +22,7 @@ module CovenPackagingSandbox
       def desc(*args); end
       def homepage(*args); end
       def url(*args); end
+      def head(*args); end
       def version(*args); end
       def license(*args); end
       def revision(value) = self.formula_revision = value

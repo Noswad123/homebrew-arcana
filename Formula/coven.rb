@@ -5,6 +5,7 @@ class Coven < Formula
   version "0.1.0-dev"
   license "MIT"
   revision 2
+  head "https://github.com/Noswad123/coven.git", branch: "main"
 
   depends_on "pkgconf" => :build
   depends_on "rust" => :build

@@ -4,6 +4,7 @@ class Kitsune < Formula
   url "https://github.com/Noswad123/kitsune.git", branch: "main"
   version "0.1.0-dev"
   license "MIT"
+  head "https://github.com/Noswad123/kitsune.git", branch: "main"
 
   depends_on "rust" => :build
   depends_on "zig@0.15" => :build

@@ -425,22 +425,28 @@ def update_formula_file(formula: Formula, tag: str, sha256: str, *, dry_run: boo
 
     lines = text.splitlines()
     updated: list[str] = []
-    saw_url = False
-    saw_sha = False
-    saw_head = "head " in text
+    has_sha = any(line.startswith("  sha256 ") for line in lines)
+    has_head = any(line.startswith("  head ") for line in lines)
 
     for line in lines:
         stripped = line.strip()
         indent = line[: len(line) - len(line.lstrip())]
 
+        # Only rewrite formula metadata, never nested resources or build code.
+        if indent != "  ":
+            updated.append(line)
+            continue
+
         if stripped.startswith("url "):
             updated.append(f'{indent}url "{archive_url}"')
-            saw_url = True
+            if not has_sha:
+                updated.append(f'{indent}sha256 "{sha256}"')
+            if not has_head:
+                updated.append(f'{indent}head "{head_url}", branch: "main"')
             continue
 
         if stripped.startswith("sha256 "):
             updated.append(f'{indent}sha256 "{sha256}"')
-            saw_sha = True
             continue
 
         # New upstream releases infer their version from the tag and reset revisions.
@@ -448,15 +454,6 @@ def update_formula_file(formula: Formula, tag: str, sha256: str, *, dry_run: boo
             continue
 
         updated.append(line)
-
-        if saw_url and not saw_sha and stripped.startswith("license "):
-            # Handles formulae that used a git branch URL and therefore had no sha256.
-            updated.insert(len(updated) - 1, f'{indent}sha256 "{sha256}"')
-            saw_sha = True
-
-        if not saw_head and stripped.startswith("license "):
-            updated.append(f'{indent}head "{head_url}", branch: "main"')
-            saw_head = True
 
     new_text = "\n".join(updated) + "\n"
     if dry_run:

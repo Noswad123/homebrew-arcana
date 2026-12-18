@@ -4,6 +4,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -64,15 +65,20 @@ class FamiliarAndWorktreePackagingTests(unittest.TestCase):
         self.assertIn("numen run          # foreground alternative", readme)
         self.assertNotIn("9937f9f", readme)
         self.assertNotIn("Those require subsequent upstream changes", readme)
-        self.assertIn("reinstall_on_update: true", readme)
+        self.assertIn("update_channel: head", readme)
+        self.assertIn("--HEAD", readme)
         self.assertIn("redistribution permissions", readme)
         self.assertIn("does not publish upstream changes", readme)
 
     def test_release_helper_can_read_and_rewrite_both_formulae(self):
-        for name in NAMES:
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+        for name, keep_head in product(NAMES, (True, False)):
+            with self.subTest(name=name, keep_head=keep_head), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / f"{name}.rb"
                 original = (ROOT / "Formula" / path.name).read_text()
+                head = f'  head "https://github.com/Noswad123/{name}.git", branch: "main"'
+                if not keep_head:
+                    original = original.replace(head + "\n", "")
+                self.assertNotIn("  license ", original)
                 self.assertIn(
                     f'url "https://github.com/Noswad123/{name}.git", branch: "main"',
                     original,
@@ -87,6 +93,10 @@ class FamiliarAndWorktreePackagingTests(unittest.TestCase):
                         release.update_formula_file(formula, "v0.1.1", "a" * 64, dry_run=False)
                 rewritten = path.read_text()
                 self.assertIn(f'/archive/refs/tags/v0.1.1.tar.gz"', rewritten)
+                self.assertEqual(rewritten.count(head), 1)
+                self.assertEqual(rewritten.count(f'  sha256 "{"a" * 64}"'), 1)
+                self.assertNotIn("  license ", rewritten)
+                self.assertNotRegex(rewritten, r"(?m)^  (version|revision) ")
                 self.assertEqual(
                     original.split("  def install\n", 1)[1],
                     rewritten.split("  def install\n", 1)[1],
@@ -114,7 +124,9 @@ raise "manifest/formula mismatch" unless all_names.sort == expected.sort
 puts "ARCANA_TEST_RESULT=" + JSON.generate({
   commands: entries.select { |item| %w[numen yggdrasil].include?(item_name(item)) }
                    .to_h { |item| [item_name(item), item.fetch("command")] },
-  targets: formula_update_target_names(data, options, Set["numen", "yggdrasil"]).to_a
+  head_targets: entries.select { |item| %w[numen yggdrasil].include?(item_name(item)) && head_managed?(item) }
+                       .map { |item| item_name(item) },
+  ordinary_targets: formula_update_target_names(data, options, Set["numen", "yggdrasil"]).to_a
 })
 '''
         for platform, expected in (("macos", {"numen": "numen", "yggdrasil": "ygg"}),
@@ -130,7 +142,7 @@ puts "ARCANA_TEST_RESULT=" + JSON.generate({
                 payload = next(line.removeprefix(marker) for line in result.stdout.splitlines()
                                if line.startswith(marker))
                 self.assertEqual(json.loads(payload), {
-                    "commands": expected, "targets": list(expected),
+                    "commands": expected, "head_targets": list(expected), "ordinary_targets": [],
                 })
 
 

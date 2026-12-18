@@ -3,6 +3,7 @@ class Yggdrasil < Formula
   homepage "https://github.com/Noswad123/yggdrasil"
   url "https://github.com/Noswad123/yggdrasil.git", branch: "main"
   version "0.1.0-dev"
+  head "https://github.com/Noswad123/yggdrasil.git", branch: "main"
 
   depends_on "go" => :build
   depends_on "git"

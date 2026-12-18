@@ -5,12 +5,21 @@ Homebrew tap for Jamal Arcana tools.
 This tap supports macOS Homebrew and personal Linuxbrew installs. On Linux,
 `arcana` installs formulae and automatically skips macOS-only casks.
 
+The approved update policy is latest pushed upstream `main` via Homebrew HEAD
+for all ten required CLI formulae, including Arcana. The manager, manifest, and
+formula changes are being coordinated; the commands below require that policy
+to be published in the tap first. Editing this checkout alone neither publishes
+it nor updates an installed Arcana. See [Update behavior](#update-behavior) for
+bootstrap, migration, and compatibility boundaries.
+
 ## Install
 
-Install or update the whole tap-managed ecosystem from this repo's manifest:
+On a fresh install, bootstrap Arcana and manage the ecosystem from this repo's
+manifest. For an existing stable Arcana, use the bootstrap guidance under
+[Update behavior](#update-behavior) instead of installing HEAD over it:
 
 ```bash
-brew install Noswad123/jamal-arcana/arcana
+brew install --HEAD Noswad123/jamal-arcana/arcana
 arcana install
 arcana update
 ```
@@ -47,7 +56,7 @@ eval "$($HOME/.linuxbrew/bin/brew shellenv)"
 Then install Arcana and the managed CLI tools:
 
 ```bash
-brew install Noswad123/jamal-arcana/arcana
+brew install --HEAD Noswad123/jamal-arcana/arcana
 arcana install
 ```
 
@@ -65,9 +74,10 @@ arcana install --dry-run
 arcana update --dry-run
 ```
 
-`arcana update` also refreshes `arcana` itself. Because the currently running
-process keeps using the code it started with, run `arcana` again after an update
-to use newly installed Arcana behavior immediately.
+`arcana update` checks Arcana's HEAD once, then re-executes the refreshed stable
+`opt` entrypoint if its script, packaged modules, or manifest changed. The
+remaining package work then uses the refreshed manager with the same options.
+Standalone `arcana self-update` refreshes the command for subsequent invocations.
 
 Preview changes before running them:
 
@@ -87,37 +97,41 @@ Check that `tools.yaml`, `Formula/`, and `Casks/` are in sync:
 arcana doctor
 ```
 
-`doctor` also reports whether managed formulae/casks are missing, stale, or
-marked for refresh on each `arcana update`.
+`doctor` also reports missing packages, HEAD-tracking formulae, stable installs
+that need migration, and outdated casks. HEAD tracking means a fetch/check on
+each `arcana update`, not a guarantee that a build is needed every time.
 
-Or install tools individually:
+Or install tools individually (initial installs, after the HEAD formulae are
+published; use Arcana for existing stable-to-HEAD migrations):
 
 ```bash
 brew tap Noswad123/jamal-arcana
-brew install arcana
-brew install coven
-brew install djinn
-brew install kitsune
-brew install mw
-brew install numen # macOS only
-brew install wisp
-brew install waystone
-brew install yggdrasil # provides the ygg command
+brew install --HEAD arcana
+brew install --HEAD coven
+brew install --HEAD djinn
+brew install --HEAD kitsune
+brew install --HEAD mw
+brew install --HEAD numen # macOS only
+brew install --HEAD wisp
+brew install --HEAD waystone
+brew install --HEAD wyrm
+brew install --HEAD yggdrasil # provides the ygg command
 brew install --cask mind-weaver
 ```
 
 Or install directly:
 
 ```bash
-brew install Noswad123/jamal-arcana/arcana
-brew install Noswad123/jamal-arcana/coven
-brew install Noswad123/jamal-arcana/djinn
-brew install Noswad123/jamal-arcana/kitsune
-brew install Noswad123/jamal-arcana/mw
-brew install Noswad123/jamal-arcana/numen # macOS only
-brew install Noswad123/jamal-arcana/wisp
-brew install Noswad123/jamal-arcana/waystone
-brew install Noswad123/jamal-arcana/yggdrasil # provides the ygg command
+brew install --HEAD Noswad123/jamal-arcana/arcana
+brew install --HEAD Noswad123/jamal-arcana/coven
+brew install --HEAD Noswad123/jamal-arcana/djinn
+brew install --HEAD Noswad123/jamal-arcana/kitsune
+brew install --HEAD Noswad123/jamal-arcana/mw
+brew install --HEAD Noswad123/jamal-arcana/numen # macOS only
+brew install --HEAD Noswad123/jamal-arcana/wisp
+brew install --HEAD Noswad123/jamal-arcana/waystone
+brew install --HEAD Noswad123/jamal-arcana/wyrm
+brew install --HEAD Noswad123/jamal-arcana/yggdrasil # provides the ygg command
 brew install --cask Noswad123/jamal-arcana/mind-weaver
 ```
 
@@ -131,21 +145,25 @@ brew install --cask Noswad123/jamal-arcana/mind-weaver
 - `numen` — event-driven desktop familiar (macOS only; launched manually)
 - `wisp` — native passive Palette and floating terminal utility surfaces
 - `waystone` — save, fuzzy-pick, copy, and open frequently used paths
+- `wyrm` — dragon-hoard terminal file manager for local files
 - `yggdrasil` — share private files across Git worktrees with local history; command: `ygg`
 
 ## Casks
 
 - `mind-weaver` — native macOS app shell for MindWeaver
 
-Casks are macOS-only. Linuxbrew installs platform-supported formulae from this
-manifest; Numen is initially macOS-only while its Linux desktop support remains
+Casks are macOS-only and do not support HEAD. `MindWeaver.app` stays on versioned
+release artifacts; the CLI HEAD policy does not move the GUI to `main`.
+Linuxbrew installs platform-supported formulae from this manifest; Numen is
+initially macOS-only while its Linux desktop support remains
 unvalidated.
 
 ## Yggdrasil and Numen previews
 
-Both formulae currently track upstream `main` with the tap's `0.1.0-dev` package
-baseline and `reinstall_on_update: true`. There is no tagged release implied by
-that version. They build published source, not uncommitted sibling checkouts.
+Both formulae retain the tap's `0.1.0-dev` stable package baseline; Arcana-managed
+installs use explicit HEAD on upstream `main` and fetch-check it on every update.
+There is no tagged release implied by that version. They build published source,
+not uncommitted sibling checkouts or local-only commits.
 The installed feature set depends on the source published to upstream `main`;
 editing this tap or a sibling checkout does not publish upstream changes.
 Neither upstream currently declares a project license; these formulae do not
@@ -360,10 +378,66 @@ ruby test/arcana_source_test.rb
 
 ## Update behavior
 
-Some formulae currently track the `main` branch until their first tagged
-releases. `arcana update` reinstalls only those tools marked
-`reinstall_on_update: true`, upgrades Homebrew-outdated formulae/casks, and
-installs missing manifest entries. Other installed tools are left alone.
+### Overview
+
+Arcana manages all ten required CLI formulae through Homebrew HEAD: `arcana`,
+`coven`, `djinn`, `kitsune`, `mw`, `numen` (macOS only), `waystone`, `wisp`,
+`wyrm`, and `yggdrasil` (`ygg`). **Latest** means pushed upstream `main` at fetch
+time, not a dirty checkout or a local-only commit. Stable release/snapshot specs
+remain available for direct Homebrew use and compatibility review; Arcana-managed
+installs select HEAD instead. This does not promise release stability or API parity.
+
+### API / Interfaces
+
+Each required CLI entry in `tools.yaml` uses `update_channel: head`, paired with
+an explicit `head` spec on branch `main` in its formula, including Arcana itself.
+The old `reinstall_on_update` flags are not the refresh policy. `arcana install`
+installs missing tools or migrates linked stable installs; `arcana update` also
+fetch-checks existing HEAD installs. `arcana self-update` scopes this to Arcana.
+Use `--dry-run` to preview, `--no-casks` to exclude casks, and
+`--include-optional` to include optional helpers.
+
+`mind-weaver` remains a macOS versioned-release cask: Homebrew casks have no HEAD
+mode. Optional Neovim, Kitty, and Aerospace keep their existing update channels;
+neither these helpers nor transitive dependencies are forced to upstream `main`.
+
+### Data Flow
+
+1. `arcana update` explicitly runs `brew update` and ensures the tap is present.
+2. It checks/refreshes Arcana's HEAD once. If the installed script, packaged
+   modules, or manifest changed, it re-executes the refreshed stable `opt`
+   entrypoint, preserving command options. Reentry skips the self-update step.
+3. For each remaining platform-supported required CLI, it inspects Homebrew metadata:
+   - Missing: `brew install --HEAD <formula>`.
+   - Single linked stable keg: native `brew unlink <formula>`, then
+     `brew install --HEAD <formula>`, retaining the stable keg and verifying HEAD.
+   - Linked HEAD: `brew upgrade --fetch-HEAD <formula>` on **every** update,
+     even when its development version is unchanged and `brew outdated` is empty.
+4. Missing casks/optional packages are installed; their ordinary outdated
+   packages are upgraded within the requested scope.
+
+Ordinary `brew upgrade` does not always fetch HEAD. `--fetch-HEAD` makes the
+upstream check explicit; it does not force a rebuild when upstream is unchanged.
+`brew install --HEAD` is an initial-install command, not a safe substitute for
+migrating a currently linked stable keg. Arcana handles that migration.
+
+Package commands receive scoped `HOMEBREW_NO_INSTALL_CLEANUP=1`,
+`HOMEBREW_NO_AUTO_UPDATE=1`, and `HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1`.
+They retain old kegs and avoid incidental auto-update/dependent checks; they do
+not replace the manager's explicit `brew update` or disable dependency resolution.
+The policy does not export these settings globally or run automatic cleanup.
+
+### Edge Cases
+
+Stable-to-HEAD migration is **not atomic**. Homebrew prefix command links are
+unavailable during the build after unlinking; stable `opt`-based launchers usually
+keep targeting the old keg until installation finishes. This is not a guarantee
+of uninterrupted availability. Arcana does not implement a custom link swap.
+If installation or verification fails, it conservatively attempts native
+`brew unlink`/`brew link` rollback only when the original stable keg can be
+identified and verified. Rollback failure or ambiguous/unlinked keg state needs
+manual inspection; Arcana does not guess among kegs or delete partial installs.
+Metadata failures or missing HEAD specs fail closed, not as missing installs.
 
 During the package phase, `arcana update` continues with independent tools even
 if one fails, then prints a summary listing every failed package and stage. It
@@ -371,14 +445,56 @@ exits with status 1 if any package step failed, or 0 otherwise. Homebrew setup
 and Arcana's own refresh/restart remain fail-fast, as do `arcana install` and
 `arcana self-update`. Dry runs report planned steps, not completed successes.
 
-Forced refreshes retain the existing `uninstall --ignore-dependencies` followed
-by `install` policy. This is not atomic: if installation fails after removal,
-the previous installation is gone, and the summary explicitly reports that.
-If removal fails, that package's install is skipped. Failed installs are not
-explicitly retried by Arcana later in the same update. Homebrew still resolves
-dependencies when Arcana attempts another package.
+There is no Arcana-issued uninstall/reinstall refresh under the HEAD policy.
+Failed package operations are not explicitly retried later in the same update.
+Homebrew can still resolve dependencies when another package is attempted.
 
-Run the isolated Ruby standard-library tests (fake Homebrew only):
+Updates refresh Homebrew payloads independently of `source use dev|brew`.
+They do not change source selections, rebuild dev payloads, or start/restart
+apps. New CLI invocations selected for brew follow the changed `opt` target;
+dev-selected invocations remain dev. Existing processes retain their current
+builds until explicitly restarted or handed off. The atomic source-selection
+state publication described above does not make package migration atomic.
+
+### Example usage
+
+After the coordinated policy and formulae are published:
+
+```bash
+arcana update --dry-run
+arcana update
+arcana source status
+# Manual refresh of an already-linked HEAD install:
+brew upgrade --fetch-HEAD Noswad123/jamal-arcana/wisp
+```
+
+**Bootstrap an older installed Arcana carefully.** It cannot acquire this policy
+from edits to a separate local checkout. Publish the coordinated tap changes
+first, including all required HEAD specs. Only once the upstream formulae are
+ready, use a fresh checked-out manager:
+
+```bash
+./scripts/arcana self-update
+arcana update --dry-run
+arcana update
+```
+
+An explicit, reviewed deployment to Homebrew's installed tap is an alternative
+bootstrap route. Neither route is performed or implied by this documentation;
+do not run the old manager's destructive refresh path to bootstrap the new one.
+
+### Related files
+
+- `tools.yaml` — required update channels, platforms, and source bundles.
+- `Formula/*.rb` — HEAD `main` specs alongside stable release/snapshot specs.
+- `scripts/arcana` — metadata checks, migration/rollback, self-refresh, and summary.
+- `scripts/arcana-source.rb`, `scripts/arcana-dispatch.rb` — independent source selection.
+- `Casks/mind-weaver.rb` — versioned macOS app and CLI dependency.
+- `test/arcana_test.rb`, `tests/test_*_packaging.py` — fake-Homebrew and packaging regressions.
+
+The isolated Ruby standard-library tests use fake Homebrew to cover HEAD checks
+with empty outdated output, retained-keg migration/rollback, fail-closed metadata,
+scoped package environment, and one-time self-refresh/reentry. To run separately:
 
 ```bash
 ruby test/arcana_test.rb
@@ -387,26 +503,27 @@ ruby test/arcana_test.rb
 ### MindWeaver Rust CLI packaging
 
 `mw` now builds the Rust CLI from workspace package `crates/mw` with Homebrew's
-locked Cargo arguments. The default source is the immutable upstream commit
+locked Cargo arguments. The retained stable source is the immutable upstream commit
 `bd5c44065058ea73d3ca9886c4c7bb28c910e7b5`, verified by its archive SHA256, rather
-than mutable `main` or the old Go `v0.1.3` source. The source requires Rust 1.89+
-and bundles SQLite; the formula supplies Rust as a build dependency.
+than the old Go `v0.1.3` source. Arcana-managed HEAD instead builds upstream
+`main`. The pinned source requires Rust 1.89+ and bundles SQLite; the formula
+supplies Rust as a build dependency.
 
-The Homebrew package is **`0.1.3_3`**: `0.1.3` preserves the previous package
+The stable Homebrew package is **`0.1.3_3`**: `0.1.3` preserves the previous package
 baseline, while `revision 3` adds clean dashboard/sidecar support and archive V2
 on top of task-safety-v1. This does **not** claim an upstream Rust `v0.1.3` release.
 The pinned Rust crate currently reports **`mw 0.1.0`**, independently of Homebrew's package
 version. Its help identifies it as the Rust port.
 
-`mw` intentionally does not use `reinstall_on_update`: rebuilding an immutable
-snapshot every time would not fetch newer code. Once these tap changes are
-published and pulled by `brew update`, ordinary `arcana update` selects the
-outdated package and runs `brew upgrade Noswad123/jamal-arcana/mw`. A source
-commit/checksum change at the same package baseline must also increment
-`revision`. A later upstream release should use its real tag/version and reset
-the packaging revision; the release helper now removes the old revision when
-rewriting a formula for a new tag. `--HEAD` is an explicit, moving-source option,
-not the default update policy.
+Arcana's `update_channel: head` migrates a linked stable `mw` to HEAD and then
+runs `brew upgrade --fetch-HEAD Noswad123/jamal-arcana/mw` on every update;
+rebuilding the immutable snapshot would not fetch newer code. For users who
+deliberately keep the stable spec outside Arcana's HEAD policy, a source
+commit/checksum change at the same package baseline must increment `revision`.
+A later upstream release should use its real tag/version and reset the packaging
+revision; the release helper removes the old revision when rewriting a formula
+for a new tag. Stable packaging versions and the upstream CLI's reported version
+are separate from HEAD freshness.
 
 **This is a Rust migration preview, not complete Go CLI parity.** The old Go
 package provides Hive Sync (`mw sync`), including remote push/pull, diagnostics,
@@ -438,19 +555,24 @@ Clean-dashboard archive operations use V2 and require compatible editor adapters
 and a separate V2 ledger rather than appending to frozen V1 history. See upstream
 `docs/dashboard-sidecar.md` for conversion, review confirmation, and recovery.
 
-After the updated formula is published, upgrade **only MindWeaver** and verify
-the same launcher used by editor integrations:
+Once the HEAD formula is published and `mw` is already installed and linked as
+HEAD, refresh **only MindWeaver** and verify the same launcher used by editor
+integrations. For an existing stable install, use the manager's migration flow
+above first, not a blind `brew install --HEAD` over the linked stable keg.
 
 ```bash
 brew update
-brew upgrade noswad123/jamal-arcana/mw
+HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
+  brew upgrade --fetch-HEAD Noswad123/jamal-arcana/mw
 ~/.local/share/arcana/bin/mw todos sync --help
 ~/.local/share/arcana/bin/mw todos dashboard --help
 ```
 
 When Arcana selects the Homebrew source, that help must list
 `--require-task-safety-v1`, and dashboard help must list `plan`, `commit`, and
-`recover`. No suite-wide `arcana update` is required.
+`recover`. This manual refresh of an existing HEAD install does not require a
+suite-wide `arcana update`. HEAD can move beyond the pinned compatibility
+baseline; verify the installed API rather than inferring it from a package version.
 
 Validate this checkout without installing tools or publishing releases:
 
@@ -460,9 +582,12 @@ ruby -c Formula/mw.rb
 ruby -x -c scripts/arcana
 ```
 
-The regression suite checks the source pin, Rust build, outdated-only update
-selection, and revision reset for future releases using mocks and temporary
-files. Do not run `scripts/release` to apply this migration: its normal workflow
+The packaging regressions check the retained stable source pin, explicit HEAD
+`main` specs and manifest policy, Rust build, and revision reset for future
+releases using mocks and temporary files. The fake-Homebrew manager suite covers
+HEAD fetches independently of ordinary outdated selection. These are test
+descriptions, not a claim that the coordinated changes have passed validation.
+Do not run `scripts/release` merely to apply this migration: its normal workflow
 creates/pushes upstream tags and commits/pushes tap changes. A newly cloned tap
 checkout is also separate from Homebrew's installed tap; editing it alone does
 not replace the installed `mw` binary or change what `arcana update` currently
@@ -473,6 +598,10 @@ sees.
 The native MindWeaver macOS app is a SwiftUI shell around the `mw` engine.
 Homebrew should provide the required CLI dependency instead of the
 app bundling its own copy:
+
+These standalone dependency examples use Homebrew's retained stable specs.
+Arcana-managed CLI installs use the HEAD policy above; the app and optional
+third-party helpers do not change channels.
 
 ```bash
 brew install Noswad123/jamal-arcana/mw

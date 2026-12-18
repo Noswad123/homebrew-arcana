@@ -2,47 +2,50 @@ tap: Noswad123/jamal-arcana
 
 formulae:
   - name: arcana
+    update_channel: head
     command: arcana
     description: Install and update the Jamal Arcana Homebrew ecosystem.
   - name: coven
+    update_channel: head
     command: coven
     sources:
       commands: [coven]
-    reinstall_on_update: true
     description: Magic-themed multi-agent workspaces backed by local files and kitsune.
   - name: djinn
+    update_channel: head
     command: djinn
     sources:
       commands: [djinn, djinn-ui]
       environment:
         DJINN_UI_BIN: djinn-ui
-    reinstall_on_update: true
     description: Local-first companion for OpenCode and other AI coding agents.
   - name: kitsune
+    update_channel: head
     command: kitsune
     sources:
       commands: [kitsune]
-    reinstall_on_update: true
     description: Composable multiplexer kits for named working sessions.
   - name: mw
+    update_channel: head
     command: mw
     sources:
       commands: [mw]
-    description: Local-first Rust notes and todos CLI (pinned migration snapshot).
+    description: Local-first Rust notes and todos CLI (Arcana tracks HEAD; stable remains a migration snapshot).
   - name: numen
+    update_channel: head
     command: numen
     sources:
       commands: [numen]
     platforms: [macos]
-    reinstall_on_update: true
     description: Event-driven desktop familiar for the Arcana ecosystem.
   - name: waystone
+    update_channel: head
     command: waystone
     sources:
       commands: [waystone]
-    reinstall_on_update: true
     description: Save, fuzzy-pick, copy, and open frequently used paths.
   - name: wisp
+    update_channel: head
     command: wisp
     sources:
       commands: [wisp]
@@ -53,20 +56,19 @@ formulae:
         - command: wisp-hint-linux
           platforms: [linux]
           environment: WISP_HINT_HELPER
-    reinstall_on_update: true
     description: Command palette and floating utility surface launcher.
   - name: wyrm
+    update_channel: head
     command: wyrm
     sources:
       commands: [wyrm]
-    reinstall_on_update: true
     description: Dragon-hoard terminal file manager for browsing and managing local files.
   - name: yggdrasil
+    update_channel: head
     command: ygg
     sources:
       commands: [ygg]
       aliases: [ygg]
-    reinstall_on_update: true
     description: Share private files across Git worktrees with local history.
 
 casks:

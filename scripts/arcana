@@ -9,6 +9,7 @@ require "English"
 require "rbconfig"
 require "set"
 require "yaml"
+require "json"
 
 def candidate_manifest_paths
   [
@@ -53,7 +54,7 @@ class UpdateResults
 end
 
 def package_run(*args, kind:, package:, operation:, stage:, options:, results: nil, previous_removed: false)
-  success = run(*args, dry_run: options.dry_run, allow_failure: !results.nil?)
+  success = run(*args, dry_run: options.dry_run, allow_failure: !results.nil?, package_command: true)
   state = options.dry_run ? :planned : (success ? :success : :failed)
   results&.record(kind, package, operation, stage, state, previous_removed)
   success
@@ -67,7 +68,7 @@ def usage
       install   Tap this repo and install every required tool from tools.yaml
       update    Update Homebrew, install missing tools, and upgrade installed tools
       self-update
-                Update/reinstall arcana itself, then use the new version next run
+                Update arcana itself, then use the new version next run
       doctor    Check tools.yaml against Formula/ and Casks/ and report install state
       list      Print tools from tools.yaml
       source    Select dev/brew payloads; see arcana source --help
@@ -202,34 +203,135 @@ def package_name(tap, item)
   name.include?("/") ? name : "#{tap}/#{name}"
 end
 
-def reinstall_on_update?(item)
-  item["reinstall_on_update"] == true
+def head_managed?(item)
+  item["update_channel"] == "head"
 end
 
-def refresh_formula(tap, item, options, results: nil)
-  name = installed_name(item)
+class HeadStateError < StandardError; end
+
+def head_metadata(package)
+  output = capture("brew", "info", "--json=v2", "--formula", package)
+  raise HeadStateError, "brew info query failed for #{package}" if output.nil?
+
+  begin
+    records = JSON.parse(output).fetch("formulae")
+    raise KeyError unless records.is_a?(Array) && records.size == 1
+    info = records.first
+    installed = info.fetch("installed")
+    linked = info.fetch("linked_keg")
+    head = info.fetch("versions").fetch("head")
+    raise KeyError unless installed.is_a?(Array) && installed.all? { |keg| keg.is_a?(Hash) && keg["version"].is_a?(String) && !keg["version"].empty? }
+    raise KeyError unless linked.nil? || linked.is_a?(String)
+    raise KeyError unless head.nil? || head.is_a?(String)
+  rescue JSON::ParserError, KeyError, TypeError, NoMethodError
+    raise HeadStateError, "malformed brew info JSON for #{package}"
+  end
+  raise HeadStateError, "HEAD unavailable for #{package}" if head.nil? || head.empty?
+
+  info
+end
+
+def head_state(info)
+  versions = info.fetch("installed").map { |keg| keg.fetch("version") }
+  linked = info["linked_keg"]
+  raise HeadStateError, "duplicate installed keg versions in brew info" unless versions.uniq.size == versions.size
+  return :missing if versions.empty? && (linked.nil? || linked.empty?)
+
+  heads = versions.grep(/^HEAD-/)
+  # Old HEAD kegs are intentionally retained. The explicit linked receipt, not
+  # lexical commit order or the number of installed HEADs, selects the channel.
+  return :head if heads.include?(linked)
+  return :stable if heads.empty? && versions.size == 1 && linked == versions.first
+
+  raise HeadStateError, "ambiguous or unlinked keg state; inspect brew info and link the intended keg manually"
+end
+
+def manage_head(tap, item, options, results: nil, update: false)
   package = package_name(tap, item)
-
-  removed = package_run("brew", "uninstall", "--ignore-dependencies", name,
-                        kind: :formula, package: package, operation: :refresh, stage: :uninstall,
-                        options: options, results: results)
-  return unless removed
-
-  package_run("brew", "install", package, kind: :formula, package: package,
-              operation: :refresh, stage: :install, options: options, results: results,
-              previous_removed: !options.dry_run)
+  results ||= UpdateResults.new
+  call = lambda do |verb, *flags|
+    package_run("brew", verb, *flags, package, kind: :formula, package: package,
+                operation: :head, stage: verb.to_sym, options: options, results: results)
+  end
+  if options.dry_run && !brew_available?
+    puts "#{package}: installed state unknown; plan install --HEAD if missing, unlink/install --HEAD if single linked stable, or upgrade --fetch-HEAD if linked HEAD"
+    results&.record(:formula, package, :head, :inspect, :planned, false)
+    return true
+  end
+  original = head_metadata(package)
+  state = head_state(original)
+  if options.dry_run
+    if state == :stable
+      call.call("unlink")
+      call.call("install", "--HEAD")
+      puts "Verify linked HEAD; on failure, inspect retained stable keg before native unlink/link rollback. Migration is not atomic."
+    elsif state == :missing
+      call.call("install", "--HEAD")
+    elsif update
+      call.call("upgrade", "--fetch-HEAD")
+    end
+    return true
+  end
+  return true if state == :head && !update
+  if state == :stable
+    puts "#{package}: migrating stable to HEAD; retaining old keg. Prefix links are unavailable during build; migration is not atomic."
+    puts "Homebrew unlink leaves opt in place; opt-based launchers usually retain the old target during the build."
+    return false unless call.call("unlink")
+  end
+  # Keep rollback local to the one stable keg we observed, never choose among kegs.
+  success = if state == :head
+              call.call("upgrade", "--fetch-HEAD")
+            else
+              call.call("install", "--HEAD")
+            end
+  begin
+    raise HeadStateError, "HEAD package command failed" unless success
+    fresh = head_metadata(package)
+    raise HeadStateError, "fresh metadata does not show linked HEAD" unless head_state(fresh) == :head
+    if state == :stable && !fresh.fetch("installed").any? { |keg| keg["version"] == original.fetch("installed").first.fetch("version") }
+      raise HeadStateError, "original stable keg was not retained"
+    end
+    return true
+  rescue HeadStateError => e
+    warn "#{package}: #{e.message}; no kegs were intentionally removed"
+    results&.record(:formula, package, :head, :verify, :failed, false) if success
+    if state == :stable
+      begin
+        fresh = head_metadata(package)
+        stable = fresh.fetch("installed").map { |keg| keg.fetch("version") }.reject { |version| version.match?(/^HEAD-/) }
+        expected = original.fetch("installed").first.fetch("version")
+        raise HeadStateError, "original single stable keg is not the sole retained stable keg" unless stable == [expected]
+        if call.call("unlink") && call.call("link")
+          restored = head_metadata(package)
+          raise HeadStateError, "stable link was not restored" unless restored["linked_keg"] == expected && restored["installed"].any? { |keg| keg["version"] == expected }
+          warn "#{package}: original stable keg retained and relinked; HEAD migration failed"
+        else
+          warn "#{package}: rollback command failed; inspect retained kegs and links manually"
+        end
+      rescue HeadStateError => rollback_error
+        warn "#{package}: rollback refused or unverified: #{rollback_error.message}; inspect kegs manually"
+      end
+    end
+    return false
+  end
+rescue HeadStateError => e
+  warn "#{package}: #{e.message}"
+  results&.record(:formula, package, :head, :metadata, :failed, false)
+  false
 end
 
 def installed_formula_item_names(data, options)
   return formula_items(data, options).map { |item| item_name(item) }.to_set if options.dry_run && !brew_available?
 
   formula_items(data, options)
+    .reject { |item| head_managed?(item) }
     .select { |item| formula_installed?(installed_name(item)) }
     .map { |item| item_name(item) }
     .to_set
 end
 
 def installed_cask_item_names(data, options)
+  return Set.new unless casks_enabled?(options)
   return cask_items(data, options).map { |item| item_name(item) }.to_set if options.dry_run && !brew_available?
 
   cask_items(data, options)
@@ -243,7 +345,7 @@ def formula_update_target_names(data, options, installed_names)
 
   formula_items(data, options)
     .select { |item| installed_names.include?(item_name(item)) }
-    .select { |item| reinstall_on_update?(item) || outdated_formulae.include?(installed_name(item)) }
+    .select { |item| outdated_formulae.include?(installed_name(item)) }
     .map { |item| item_name(item) }
     .to_set
 end
@@ -260,14 +362,16 @@ def cask_update_target_names(data, options, installed_names)
 end
 
 def self_item(data)
-  required_formulae(data).find { |item| item_name(item) == SELF_FORMULA }
+  supported_items(required_formulae(data)).find { |item| item_name(item) == SELF_FORMULA }
 end
 
-def run(*args, dry_run: false, allow_failure: false)
+def run(*args, dry_run: false, allow_failure: false, package_command: false)
   puts "$ #{args.join(" ")}"
   return true if dry_run
 
-  return true if system(*args)
+  env = package_command ? { "HOMEBREW_NO_INSTALL_CLEANUP" => "1", "HOMEBREW_NO_AUTO_UPDATE" => "1",
+                            "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK" => "1" } : {}
+  return true if system(env, *args)
   return false if allow_failure
 
   abort "command failed: #{args.join(" ")}"
@@ -329,20 +433,19 @@ def arcana_self_stale?(data)
   !ENV["ARCANA_TOOLS_YAML"] && file_stale?(tap_manifest, MANIFEST_PATH)
 end
 
-def arcana_self_update_needed?(data)
-  item = self_item(data)
-  return arcana_self_stale?(data) unless item
-
-  !formula_installed?(installed_name(item)) || arcana_self_stale?(data)
-end
-
-def install_formulae(data, options, skip_names: [], quiet_installed: false, results: nil)
+def install_formulae(data, options, skip_names: [], quiet_installed: false, results: nil, update: false)
   tap = tap_name(data)
 
   formula_items(data, options).each do |item|
     next if skip_names.include?(item_name(item))
 
     name = installed_name(item)
+    if head_managed?(item)
+      next if results && !results.claim(:formula, name)
+      success = manage_head(tap, item, options, results: results, update: update)
+      abort "HEAD operation failed: #{package_name(tap, item)}" unless success || results
+      next
+    end
     installed = formula_installed?(name) if !options.dry_run || brew_available?
     if installed
       puts "formula #{name} already installed" unless quiet_installed
@@ -385,19 +488,17 @@ def upgrade_formulae(data, options, skip_names: [], only_names: nil, results: ni
 
   formula_items(data, options).each do |item|
     next if skip_names.include?(item_name(item))
+    next if head_managed?(item)
     next if only_names && !only_names.include?(item_name(item))
 
     name = installed_name(item)
     next unless options.dry_run || formula_installed?(name)
     next if results && !results.claim(:formula, name)
 
-    if reinstall_on_update?(item)
-      refresh_formula(tap, item, options, results: results)
-    else
-      package = package_name(tap, item)
-      package_run("brew", "upgrade", package, kind: :formula, package: package,
-                  operation: :upgrade, stage: :upgrade, options: options, results: results)
-    end
+    package = package_name(tap, item)
+    # Obsolete reinstall_on_update flags no longer trigger destructive refreshes.
+    package_run("brew", "upgrade", package, kind: :formula, package: package,
+                operation: :upgrade, stage: :upgrade, options: options, results: results)
   end
 end
 
@@ -438,11 +539,13 @@ def command_self_update(data, options, brew_updated: false, tap_ensured: false)
   run("brew", "tap", tap_name(data), dry_run: options.dry_run) unless tap_ensured
 
   package = package_name(tap_name(data), item)
-  installed = !options.dry_run && formula_installed?(installed_name(item))
-  if installed || options.dry_run
-    run("brew", "reinstall", package, dry_run: options.dry_run)
+  if head_managed?(item)
+    abort "arcana HEAD self-update failed; stopping before other packages" unless manage_head(tap_name(data), item, options, update: true)
   else
-    run("brew", "install", package, dry_run: options.dry_run)
+    # Legacy manifests bootstrap the manager separately from managed HEAD policy.
+    installed = !options.dry_run && formula_installed?(installed_name(item))
+    run("brew", installed || options.dry_run ? "reinstall" : "install", package,
+        dry_run: options.dry_run, package_command: true)
   end
 
   puts "arcana updated; run arcana again to use the refreshed code" unless options.dry_run
@@ -455,27 +558,53 @@ def update_args(options)
   args
 end
 
-def restart_update_with_refreshed_arcana(options)
+def installed_arcana_snapshot(allow_missing: false)
+  prefix = capture("brew", "--prefix", SELF_FORMULA)
+  return nil if allow_missing && (prefix.nil? || prefix.empty?)
+  raise HeadStateError, "cannot resolve installed arcana prefix" if prefix.nil? || prefix.empty?
+
+  entrypoint = File.join(prefix, "bin", "arcana")
+  unless File.file?(entrypoint)
+    return nil if allow_missing
+
+    raise HeadStateError, "installed arcana entrypoint missing: #{entrypoint}"
+  end
+  files = [entrypoint] + Dir.glob(File.join(prefix, "share", "arcana", "**", "*"))
+  fingerprint = files.select { |path| File.file?(path) }.sort.map do |path|
+    [path.delete_prefix(prefix), File.realpath(path), Digest::SHA256.file(path).hexdigest]
+  end
+  [entrypoint, fingerprint]
+end
+
+def restart_update_with_refreshed_arcana(options, entrypoint)
   return if options.dry_run || ENV["ARCANA_UPDATE_REEXECED"] == "1"
 
   puts "arcana changed; restarting update with the refreshed command"
   ENV["ARCANA_UPDATE_REEXECED"] = "1"
-  exec($PROGRAM_NAME, *update_args(options))
+  $stdout.flush
+  $stderr.flush
+  exec(entrypoint, *update_args(options))
+rescue SystemCallError => e
+  abort "cannot restart installed arcana at #{entrypoint}: #{e.message}"
 end
 
 def command_update(data, options)
   abort "brew is required" unless options.dry_run || brew_available?
 
-  installed_formulae_before = installed_formula_item_names(data, options)
-  installed_casks_before = installed_cask_item_names(data, options)
-
   run("brew", "update", dry_run: options.dry_run)
   run("brew", "tap", tap_name(data), dry_run: options.dry_run)
-  self_stale = arcana_self_update_needed?(data)
-  command_self_update(data, options, brew_updated: true, tap_ensured: true) if self_stale
-  restart_update_with_refreshed_arcana(options) if self_stale
+  if self_item(data) && ENV["ARCANA_UPDATE_REEXECED"] != "1"
+    before = installed_arcana_snapshot(allow_missing: true) unless options.dry_run
+    command_self_update(data, options, brew_updated: true, tap_ensured: true)
+    unless options.dry_run
+      after = installed_arcana_snapshot
+      restart_update_with_refreshed_arcana(options, after.first) if before != after
+    end
+  end
+  installed_formulae_before = installed_formula_item_names(data, options)
+  installed_casks_before = installed_cask_item_names(data, options)
   results = UpdateResults.new
-  install_formulae(data, options, skip_names: [SELF_FORMULA], quiet_installed: true, results: results)
+  install_formulae(data, options, skip_names: [SELF_FORMULA], quiet_installed: true, results: results, update: true)
   install_casks(data, options, quiet_installed: true, results: results)
   formula_targets = formula_update_target_names(data, options, installed_formulae_before)
   cask_targets = cask_update_target_names(data, options, installed_casks_before)
@@ -531,13 +660,22 @@ def print_install_state(data, options)
   puts "Install state:"
   supported_items(required_formulae(data)).each do |item|
     name = installed_name(item)
+    if head_managed?(item)
+      begin
+        state = head_state(head_metadata(package_name(tap_name(data), item)))
+        label = { head: "HEAD tracking (checked on every update)", stable: "stable needs migration (run arcana update)", missing: "missing" }.fetch(state)
+        puts "  formula #{name}: #{label}"
+      rescue HeadStateError => e
+        warn "  formula #{name}: #{e.message}"
+        raise
+      end
+      next
+    end
     state = if formula_installed?(name)
               if item_name(item) == SELF_FORMULA && self_stale
                 "stale (run arcana self-update)"
               elsif outdated_formulae.include?(name)
                 "stale (run arcana update)"
-              elsif reinstall_on_update?(item)
-                "refresh-on-update"
               else
                 "installed"
               end
@@ -614,18 +752,22 @@ if ARGV.first == "source"
   end
 end
 
-command, options = parse_args(ARGV)
-data = manifest
+begin
+  command, options = parse_args(ARGV)
+  data = manifest
 
-case command
-when "install"
-  command_install(data, options)
-when "update"
-  command_update(data, options)
-when "self-update"
-  command_self_update(data, options)
-when "doctor"
-  command_doctor(data, options)
-when "list"
-  command_list(data, options)
+  case command
+  when "install"
+    command_install(data, options)
+  when "update"
+    command_update(data, options)
+  when "self-update"
+    command_self_update(data, options)
+  when "doctor"
+    command_doctor(data, options)
+  when "list"
+    command_list(data, options)
+  end
+rescue HeadStateError => e
+  abort e.message
 end

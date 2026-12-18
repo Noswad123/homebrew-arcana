@@ -4,6 +4,7 @@ class Waystone < Formula
   url "https://github.com/Noswad123/waystone.git", branch: "main"
   version "0.1.0-dev"
   license "MIT"
+  head "https://github.com/Noswad123/waystone.git", branch: "main"
 
   depends_on "rust" => :build
   depends_on "fzf"

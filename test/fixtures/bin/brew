@@ -4,10 +4,17 @@ require "json"
 path = ENV.fetch("FAKE_BREW_STATE")
 state = JSON.parse(File.read(path))
 File.open(ENV.fetch("FAKE_BREW_LOG"), "a") { |log| log.puts(JSON.generate(ARGV)) }
+if ENV["FAKE_BREW_ENV_LOG"]
+  File.open(ENV.fetch("FAKE_BREW_ENV_LOG"), "a") do |log|
+    keys = %w[HOMEBREW_NO_INSTALL_CLEANUP HOMEBREW_NO_AUTO_UPDATE HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK]
+    log.puts(JSON.generate({ "args" => ARGV, "env" => ENV.to_h.select { |key, _| keys.include?(key) } }))
+  end
+end
 failed = state.fetch("failures", []).include?(ARGV)
 kind = ARGV.include?("--cask") ? "cask" : "formula"
 name = File.basename(ARGV.last)
 installed = state.fetch(kind)
+metadata = state.fetch("metadata", {})[name]
 status = 0
 
 if failed
@@ -18,6 +25,18 @@ else
     puts "Homebrew fixture"
   when "--repo"
     puts state.fetch("repo")
+  when "--prefix"
+    puts state.fetch("prefix", state.fetch("repo"))
+  when "info"
+    sequence = state.fetch("info_sequences", {})[name]
+    info = sequence && !sequence.empty? ? sequence.shift : metadata
+    if info == "malformed"
+      puts "not JSON"
+    else
+      info ||= { "installed" => installed.include?(name) ? [{ "version" => "1.0" }] : [],
+                 "linked_keg" => installed.include?(name) ? "1.0" : nil, "versions" => { "head" => "HEAD" } }
+      puts JSON.generate({ "formulae" => [info] })
+    end
   when "list"
     sequence = state.fetch("list_sequences", {})["#{kind}:#{name}"]
     present = sequence && !sequence.empty? ? sequence.shift : installed.include?(name)
@@ -25,9 +44,41 @@ else
   when "outdated"
     puts state.fetch("outdated_#{kind}", []).join("\n")
   when "install", "reinstall", "upgrade"
+    if ARGV.include?("--HEAD") && metadata && !metadata["linked_keg"].to_s.empty?
+      abort "cannot install HEAD with linked stable keg"
+    end
     installed << name unless installed.include?(name)
+    if ARGV.include?("--HEAD") || ARGV.include?("--fetch-HEAD")
+      state["metadata"] ||= {}
+      metadata ||= { "installed" => [], "linked_keg" => nil, "versions" => { "head" => "HEAD" } }
+      next_heads = state.fetch("head_upgrades", {})[name]
+      next_head = next_heads.shift if ARGV.first == "upgrade" && next_heads && !next_heads.empty?
+      next_head ||= metadata["linked_keg"] if metadata["linked_keg"].to_s.start_with?("HEAD-")
+      next_head ||= "HEAD-fixture"
+      metadata["installed"] << { "version" => next_head } unless metadata["installed"].any? { |keg| keg["version"] == next_head }
+      metadata["linked_keg"] = next_head
+      state["metadata"][name] = metadata
+    end
     if name == "arcana" && state["refresh_script"]
       File.write(state.fetch("refresh_script"), File.read(File.join(state.fetch("repo"), "scripts", "arcana")))
+    end
+    if name == "arcana" && state["refresh_files"]
+      state.fetch("refresh_files").each { |target, source| File.write(target, File.read(source)) }
+    end
+    if name == "arcana" && ARGV.first == "upgrade" && state["refresh_opt"]
+      state.fetch("refresh_opt").each do |link, target|
+        File.unlink(link)
+        File.symlink(target, link)
+      end
+    end
+  when "unlink"
+    metadata["linked_keg"] = nil if metadata
+  when "link"
+    stable = metadata.fetch("installed").reject { |keg| keg.fetch("version").start_with?("HEAD-") }
+    if stable.size == 1
+      metadata["linked_keg"] = stable.first.fetch("version")
+    else
+      status = 1
     end
   when "uninstall"
     installed.delete(name)
@@ -37,6 +88,9 @@ else
     abort "unexpected fake brew command"
   end
 end
+
+effect = state.fetch("effects", {})[JSON.generate(ARGV)]
+state["metadata"][name] = effect if effect
 
 File.write(path, JSON.generate(state))
 exit status

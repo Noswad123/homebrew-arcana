@@ -4,6 +4,7 @@ class Wyrm < Formula
   url "https://github.com/Noswad123/wyrm.git", branch: "main"
   version "0.1.0-dev"
   license "MIT"
+  head "https://github.com/Noswad123/wyrm.git", branch: "main"
 
   depends_on "go" => :build
 
