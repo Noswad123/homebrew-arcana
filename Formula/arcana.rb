@@ -14,11 +14,13 @@ class Arcana < Formula
     bin.install "scripts/arcana"
     pkgshare.install "tools.yaml", "Formula", "Casks"
     pkgshare.install "scripts/arcana-source.rb", "scripts/arcana-dispatch.rb", "scripts/arcana-watch.rb"
+    pkgshare.install "scripts/arcana-collect.rb", "scripts/arcana-collect-state.rb", "scripts/arcana-collect-adapters.rb"
   end
 
   test do
     assert_match "Tap: Noswad123/arcana", shell_output("#{bin}/arcana list")
     assert_match "Usage: arcana source", shell_output("#{bin}/arcana source --help")
     assert_match '"version":1', shell_output("#{bin}/arcana doctor --watch --format json")
+    assert_match "Usage: arcana check", shell_output("#{bin}/arcana check --help")
   end
 end

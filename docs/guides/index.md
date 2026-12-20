@@ -5,3 +5,5 @@ versions can lag local changes.
 
 - [Watch configuration](watch-configuration.md) — define upstream/peer metadata
   and validate it without installing tools or checking remote projects.
+- [Project checks](project-checks.md) — bounded collection, local last-run state,
+  disabled defaults and explicit activation/publication boundaries.

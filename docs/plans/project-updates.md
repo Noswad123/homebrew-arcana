@@ -1,15 +1,22 @@
 # Project updates
 
-**Status: configuration slice implemented in the local checkout; collection,
-last-run tracking, review and reports remain planned.** The command names, state
-layout and defaults below describe those proposed later slices, not installed commands.
+**Status: configuration (ARC-0065) and collection/last-run tracking (ARC-0066)
+implemented in the local checkout; review/opportunities and reports remain planned.**
+ARC-0066 offline regression validation passed; acceptance is recorded in its
+canonical ticket, separately from activation or deployment.
+Checkout implementation is not publication,
+installed-command acceptance or verified macOS/Homebrew runtime support. The
+remaining proposal below is retained, with implemented refinements identified.
 Canonical delivery records are ARC-0063 through ARC-0069 in Darkness. This page
 owns the technical proposal, not a second ticket/status tracker.
 
 ARC-0065 adds strict `watch` metadata, identity/coverage integration helpers and
 read-only `doctor --watch` validation. See the [current guide](../guides/watch-configuration.md)
 and [implemented schema](../architecture/watch-configuration.md). Initial examples
-remain disabled; no source collection or runtime state is introduced.
+remain disabled. ARC-0066 adds [project checks](../guides/project-checks.md) and
+[local collection state](../architecture/project-collection.md); those pages own
+the current command/adapter contract. No production-state or live collection run
+is claimed. Installed use requires explicit publication and refresh.
 
 ## Intent and agreed boundaries
 
@@ -57,21 +64,30 @@ installed-command or runtime qualification.
 
 ## Proposed command surface
 
-All commands below are proposed. Require explicit app IDs or `--all`, not both;
+The `check` rows below are implemented in the checkout; `report`, `review` and
+`opportunity` remain proposed, not installed feature claims. Current syntax is
+`./scripts/arcana check <app>... | --all [--since YYYY-MM-DD|RFC3339] [--format text|json]`.
+Require explicit app IDs or `--all`, not both;
 reject unknown IDs/options and ambiguous targeting. Use manifest IDs, not display
 names or ticket app slugs. `--all` means configured, enabled watch relationships,
 not only currently installed or platform-supported binaries: monitoring an app
 must not require installing or executing it.
 
-| Command | Effect |
+| Command | Effect/status |
 | --- | --- |
-| `arcana check kitsune` | Collect enabled sources and persist observations/checkpoints. |
-| `arcana check --all` | Check the configured app set; fetch a shared source once per run. |
-| `arcana check kitsune --since 2026-12-01` | Explicit initial baseline or backfill; never silently skip an uncovered interval. |
-| `arcana report kitsune --format markdown` | Read local state and emit an agent-ready packet; no network or state mutation. |
-| `arcana report --all --format json` | Emit the same evidence with a versioned JSON envelope. |
-| `arcana review ...` | Explicit relationship/observation-revision review decisions. |
-| `arcana opportunity ...` | Create/update/list durable opportunity intent and canonical links. |
+| `./scripts/arcana check kitsune` | Checkout: collect enabled sources and persist observations/checkpoints. |
+| `./scripts/arcana check --all` | Checkout: check enabled app relationships; fetch a shared source once per run. |
+| `./scripts/arcana check kitsune --since 2026-12-01` | Checkout: explicit initial baseline or backfill; never silently skip an uncovered interval. |
+| `arcana report kitsune --format markdown` | Planned: read local state and emit an agent-ready packet; no network or state mutation. |
+| `arcana report --all --format json` | Planned: emit the same evidence with a versioned JSON envelope. |
+| `arcana review ...` | Planned: explicit relationship/observation-revision review decisions. |
+| `arcana opportunity ...` | Planned: create/update/list durable opportunity intent and canonical links. |
+
+All three checked-in relationships remain disabled. With no selected enabled
+relationships, checks are no-ops without files/state access/network. Only enabled
+selected sources contact the network; activation requires future explicit user
+review and an edit of the existing flag. `check --format json` is a run summary
+with statuses, bounds, notes and counts, not the planned evidence-packet report.
 
 `review`/`opportunity` argument details belong to ARC-0067; they must support the
 states and references below without requiring an interactive UI. JSON is the
@@ -89,7 +105,8 @@ project definitions and relationships referencing existing tool IDs. No second
 app registry and no changes to the existing executable `sources` schema.
 
 - **External source:** stable authored ID, adapter kind, canonical HTTPS location,
-  and adapter options. An upstream code origin is not necessarily the package
+  and any future adapter options (the current schema permits only `id`, `adapter`
+  and `url`). An upstream code origin is not necessarily the package
   formula's URL: `Noswad123/kitsune` is the watched app, not proof of its ancestor.
   Adapter/origin identity is immutable under that ID: pointing at another project
   requires a new source ID, not an evidence revision. Validate the stored origin
@@ -120,12 +137,14 @@ checkpoints cannot silently cover newly enabled sources or channels.
 ## Incremental collection and last-run dates
 
 Store UTC RFC 3339 timestamps, not date-only cutoffs, so two runs on one day do not
-miss entries. Reports may additionally display a friendly date/elapsed time.
+miss entries. ARC-0066 normalizes them to exactly six fractional digits. Planned
+reports may additionally display a friendly date/elapsed time.
 
 Each app records its **last attempted run**, start/finish, result, configuration
-generation, and **last fully successful check**. Each source records the same
-attempt/success information and durable covered intervals (`covered_from`,
-`covered_through`), keyed by compatible source/filter configuration generation.
+generation, and **last fully successful check**. Each source records attempt/success
+information and durable covered intervals. ARC-0066 stores interval pairs in
+`intervals`; each relationship's generation owns its own `required_from` and
+covered intervals, rather than treating a source-wide high-water mark as filter coverage.
 Persist each relationship's required baseline independently. Merge overlapping
 or touching intervals only: a high-water timestamp alone is not proof that an
 earlier requested baseline or a gap has been covered.
@@ -140,14 +159,14 @@ Collection rules:
    **30 days**, reported explicitly; an earlier `--since` permits backfill. Do not
    ingest all historical releases by default. First-run entries are unreviewed,
    not silently dismissed. Date-only `--since` means midnight UTC, inclusive.
-2. On later runs, select the interval from the source's last successful coverage,
+2. On later runs, select the interval from each relationship's contiguous coverage,
    with a **48-hour overlap**, through the captured run start. Use external update
    dates where supported; otherwise publication dates plus known-entry revision
    comparison. Stable IDs deduplicate overlapping entries. A shared-source fetch
    covers the oldest interval needed by the requested relationships.
 3. Use conditional requests and server-side filtering only where the adapter
    supports them. Cache validators are bound to the URL/options and the durable
-   observation generation: a lost baseline cannot be treated as covered by a 304.
+   parsed baseline: a lost baseline cannot be treated as covered by a 304.
    Never infer update-order guarantees from release IDs, versions, or page order.
    A validator covers its response only, not an entire paginated source. Revalidate
    all responses required by the adapter's completeness rules, preserving/rechecking
@@ -161,7 +180,8 @@ Collection rules:
    ingestion/agent context but cannot guarantee every server returns only deltas.
 5. Atomically persist that source's observations, revisions, and successful
    coverage **through run start**, not completion time, after all required pages
-   parse/validate. Preserve entries newer than the run boundary for the next run.
+   parse/validate. Defer entries newer than the run boundary to the next run's
+   ingestion; they cannot advance this run's evidence boundary.
    An unchanged successful/304 check can advance coverage only with a matching
    baseline and the same adapter-specific completeness proof as a fresh response.
 6. Fetch/parse failure, unexpected structure, unsupported pagination, or an
@@ -197,7 +217,14 @@ an API/feed, full pagination/completeness, stable raw HTML selectors, reuse righ
 or a working parser. Capture a bounded permitted representative fixture and pin
 the parser's expected structure; fail clearly if that structure changes.
 
-Initial relationship examples remain **inactive** pending adapter qualification:
+ARC-0066 now implements the strict observed server-rendered Rex release-list
+parser and bounded GitHub REST release enumeration; see the
+[current adapter contract](../architecture/project-collection.md#source-completeness-and-qualification).
+GitHub numeric repository-ID pagination Links are normalized back to the
+configured owner/repo namespace; a GitHub 304 needs current Link metadata or an
+unconditional refetch, never an old terminal-page assumption.
+
+Initial relationship examples remain **inactive** pending explicit user-reviewed activation:
 Kitsune -> `herdrdev/herdr` upstream and Rex peer; Djinn -> `anomalyco/opencode`
 upstream of the embedded UI. The [source evidence](../architecture/watch-configuration.md#initial-source-evidence-and-limits)
 records location/lineage verification and its limits; an exact Djinn import baseline
@@ -212,18 +239,26 @@ not a new database/service dependency:
 
 ```text
 ${XDG_STATE_HOME:-~/.local/state}/arcana/updates/state.json
-${XDG_CACHE_HOME:-~/.cache}/arcana/updates/
 ```
 
 The state document owns observations/revisions, app/source attempts and successful
-checkpoints, review history, opportunities and links. Configuration is versioned
-in the tap. HTTP bodies/validators are disposable cache; reports are derived.
+checkpoints, and reserved/preserved maps for future review history, opportunities
+and links. Configuration is versioned in the tap; reports remain planned/derived.
+**ARC-0066 design refinement:** bounded parsed page snapshots and validators are
+co-committed inside each source's state, not independent XDG cache files. This
+binds a 304 to its actual durable baseline. Parsed pages are disposable and may be
+cleared/refetched; raw full HTTP bodies are not persisted, and no separate cache
+tree is created. This supersedes the original separate-cache-tree proposal.
 Keep state separate from executable selection's existing `arcana/sources.json`.
 Never prune referenced evidence or durable decisions as incidental cache cleanup.
 
-Use a per-feature advisory lock for writers and same-directory atomic replacement
-with restrictive permissions; read reports from one coherent snapshot. Keep
-network fetches bounded and prevent competing local collectors/review writers
+ARC-0066 uses a per-feature local advisory lock (five-second wait) and same-directory
+atomic replacement. New files are `0600`, new directories `0700`; paths must be
+normalized/absolute, with no symlinks or unsafe existing directory ancestry
+(current-user/root ownership, no group/other writes). Unsafe paths fail without
+force-chmod repair. State is capped at 64 MiB with no automatic pruning; overflow
+preserves the last committed snapshot. Planned reports should read one coherent
+snapshot. Keep network fetches bounded and prevent competing local collectors/review writers
 from losing each other's updates. Malformed state fails without overwriting it.
 Interrupted replacement must preserve the previous committed snapshot; checkpoints
 and evidence commit together. Start with local single-writer operation only.
@@ -236,18 +271,28 @@ implements a writer lease. Expose a clearly owned durable document for that work
 to integrate; do not invent a sync command, transport or conflict policy. Local
 filesystem locks are not cross-machine locks. Concurrent multi-machine writes
 and an automated transfer/resume demonstration require the existing work's agreed
-contract before being claimed supported. Credentials and caches are not sync data.
+contract before being claimed supported. Credentials and caches are not sync data:
+do not blindly synchronize credential/cache metadata, including parsed-page
+validator fields now embedded in source state. No sync engine or remote concurrency
+protection was added.
 
 Read credentials from explicitly supported environment/credential mechanisms,
 never manifest/state/report fields. No credentials in URLs, source text execution,
 shell interpolation of fetched content, or unapproved forwarding of private data
-to agents/services. Constrain adapters to approved HTTPS hosts/redirects with
-bounded responses; reject unexpected locations. The first fixtures use public
-sources and no real tokens.
+to agents/services. Source content is untrusted data, not instructions, whether
+public or private; checks do not automatically forward it anywhere. ARC-0066
+accepts only approved HTTPS endpoints, with no redirects, proxies or unsafe hosts.
+`GITHUB_TOKEN` is environment-only, sent only to `api.github.com`, never logs/state.
+Per-source limits are 50 requests including retry/refetch, 50 pages, 4 MiB per
+response, 32 MiB total, 120 seconds overall, five-second connect and ten-second
+read timeouts. One retry covers 429/5xx or rate-exhausted 403, with at most two
+seconds of `Retry-After`, otherwise failure. An invocation permits at most 20
+sources. Routine fixtures use public-source shapes and no real tokens.
 
 ## Review, opportunities and agent handoff
 
-Keep collection, review intent, delivery status and adoption evidence distinct:
+This section remains planned. Keep collection, review intent, delivery status
+and adoption evidence distinct:
 
 - Observation decisions are `reviewed` or `dismissed`, or linked to an opportunity.
 - Opportunity intent is `candidate`, `accepted`, `deferred`, or `dismissed`.
@@ -279,7 +324,15 @@ proof of feature absence. Only the user/authorized review can accept a decision.
 ## Representative fixtures and verification plan
 
 Tests use an injected clock and fixture transport, not live services, installed
-Homebrew, user state, model calls, tokens, or app launches. Required scenarios:
+Homebrew, user state, model calls, tokens, or app launches.
+
+ARC-0066's final offline adapter/collector and existing regression suites passed;
+the canonical ticket records commands/results and the user's bounded acceptance.
+Acceptance does not qualify unperformed runtime checks. Two public read-only `gh` metadata GETs during source
+qualification were separately recorded, not runtime collector acceptance. No
+live collection or local production-state run, installed CLI, macOS or Homebrew
+runtime support is verified by those reads. The list below retains both collection
+scenarios and the still-planned review/report checks.
 
 - One app with an upstream and unrelated Rex peer; a shared source for another
   app; invalid references/duplicate relationships and preserved executable bundles.
@@ -289,9 +342,10 @@ Homebrew, user state, model calls, tokens, or app launches. Required scenarios:
   run. Equal timestamps and overlap boundaries deduplicate. Repeating an unchanged
   run creates no duplicate observations/decisions; a known edit keeps its ID,
   preserves the old revision/decision and resurfaces as changed.
-- Upstream succeeds while peer page two fails: only upstream coverage advances,
+- Upstream succeeds while peer collection fails: only upstream coverage advances,
   app result is partial, old app-wide successful date remains, retry catches up.
-  Cover rate limits, 304 with/without a baseline, caps and clock regression.
+  Cover later-page failures for GitHub and rejected pagination for single-view Rex,
+  rate limits, 304 with/without a baseline, caps and clock regression.
 - Page one returns 304 while page two contains an edited release: the edit is
   discovered; cached first-page validators cannot certify the entire source.
 - New relationship/source/filter generations get their own baseline. Backfills
@@ -314,13 +368,16 @@ cross-machine integration, and final human acceptance are separate evidence gate
 ## Delivery outline and remaining inputs
 
 ARC-0064 establishes this contract; ARC-0065 supplies validated identities/config;
-ARC-0066 and ARC-0067 can implement collection and decisions in parallel against
-agreed fixtures with one owner for shared state code; ARC-0068 integrates reports
-and the full agent handoff. ARC-0069 remains optional after the manual workflow.
+ARC-0066 implements checkout collection/last-run state with passing offline
+regressions and bounded user acceptance recorded in its canonical ticket.
+ARC-0067 remains the planned decision slice, with one owner for shared state code;
+ARC-0068 integrates reports and the full agent handoff. ARC-0069 remains
+optional after the manual workflow.
 
-Before enabling live sources, review verified upstream locations/lineage limits and qualify the
-bounded Rex parser. Before claiming cross-machine support, obtain the existing
-work's actual integration interface. Neither input authorizes building another
-sync system. Exact review/opportunity arguments and concrete resource caps must
-be fixed and tested in their implementation assignments. This design does not
+Before enabling live sources, explicitly review verified upstream locations/lineage
+limits, bounded adapter behavior and live qualification limits; format inspection alone
+does not authorize changing the disabled flags. Before claiming cross-machine
+support, obtain the existing work's actual integration interface. Neither input authorizes building another
+sync system. Exact review/opportunity arguments remain to be fixed and tested;
+collection resource caps are documented in the current architecture. This design does not
 promote tickets to done, approve a deployment, or imply that CLI changes shipped.

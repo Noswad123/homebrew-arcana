@@ -73,6 +73,7 @@ def usage
       doctor    Check tools.yaml against Formula/ and Casks/ and report install state
                 --watch validates watch metadata only; see doctor --watch --help
       list      Print tools from tools.yaml
+      check     Collect enabled project releases/changelogs; see check --help
       source    Select dev/brew payloads; see arcana source --help
 
     Options:
@@ -736,6 +737,22 @@ def command_doctor(data, options)
 
   print_install_state(data, options)
   exit(failures.empty? ? 0 : 1)
+end
+
+if ARGV.first == "check"
+  begin
+    script_dir = File.dirname(File.realpath(__FILE__))
+    collect_module = [File.join(__dir__, "arcana-collect.rb"),
+                      File.expand_path("../share/arcana/arcana-collect.rb", __dir__),
+                      File.expand_path("../share/arcana/arcana-collect.rb", script_dir)]
+                     .find { |path| File.file?(path) }
+    raise LoadError, "collection module not found; reinstall arcana" unless collect_module
+    require collect_module
+    exit ArcanaCollect.run(ARGV.drop(1), manifest_path: ENV.fetch("ARCANA_TOOLS_YAML", MANIFEST_PATH))
+  rescue LoadError, SystemCallError, IOError
+    warn "arcana check: cannot load collection module; reinstall arcana"
+    exit 1
+  end
 end
 
 if ARGV.first == "doctor" && ARGV.drop(1).any? { |arg| arg == "--watch" || arg.start_with?("--watch=") }

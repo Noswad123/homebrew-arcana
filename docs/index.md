@@ -7,13 +7,17 @@ migration procedures.
 ## Current checkout
 
 - [Guides](guides/index.md) — task-oriented usage, including read-only watch
-  configuration validation.
-- [Architecture](architecture/index.md) — implemented configuration contracts
-  and boundaries.
+  configuration validation and [project checks](guides/project-checks.md).
+- [Architecture](architecture/index.md) — implemented configuration and
+  [collection contracts](architecture/project-collection.md), including local
+  last-run state and bounded source adapters. Checked-in sources remain disabled;
+  installed CLI use requires explicit publication and refresh.
 
 ## Planned extensions
 
 - [Plans](plans/index.md) — proposed changes, separate from installed behavior.
 - [Project updates](plans/project-updates.md) — incremental upstream/peer checks
-  and agent-ready evidence packets remain planned; the implemented configuration
-  slice is documented above.
+  and last-run tracking are implemented in the checkout; review/opportunities and
+  agent-ready evidence packets remain planned. ARC-0066 offline regressions passed;
+  bounded acceptance is recorded in the canonical ticket, separately from
+  installed/macOS/Homebrew runtime qualification.

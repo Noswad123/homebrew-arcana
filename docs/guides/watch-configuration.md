@@ -1,9 +1,10 @@
 # Configure watched projects
 
 The current checkout supports external project/relationship metadata and read-only
-validation. **It does not yet collect changelogs, record last-run dates, generate
-reports, run agents or create tickets.** Those are later delivery slices described
-in the [project-updates plan](../plans/project-updates.md).
+validation. ARC-0066 also implements bounded collection and last-run tracking via
+[project checks](project-checks.md). Reports and review remain planned in the
+[project-updates plan](../plans/project-updates.md); checks do not run agents or
+create tickets. This page's `doctor --watch` commands remain read-only.
 
 ## Validate configuration
 
@@ -41,10 +42,13 @@ replace or copy those app records. The checked-in examples already cover:
 - `kitsune-rex`: Rex as a peer, not an ancestor.
 - `djinn-opencode`: OpenCode as an upstream of the embedded UI.
 
-All examples have **`enabled: false`**, even where source location is verified.
-Adapters have not been qualified and this slice does not fetch anything, including
-when a relationship is marked enabled. Keep examples disabled until collection
-is implemented and its source access/coverage behavior is reviewed.
+All three examples retain **`enabled: false`**, even where source location is
+verified. `doctor --watch` never fetches, even for enabled relationships. A separate
+`check` can fetch only selected enabled sources; with these unchanged examples it
+is a disabled no-op with no network or files. Activation is a future explicit
+user-reviewed edit of the existing enabled flag, after reviewing the
+[collection scope and limits](../architecture/project-collection.md). Source-format
+qualification does not establish runtime acceptance or authorize activation.
 
 A minimal standalone watch section looks like this (merge it with your actual
 package manifest, or edit the existing entries rather than duplicating them):

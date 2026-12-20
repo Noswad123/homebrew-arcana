@@ -92,7 +92,7 @@ optional:
       platforms: [macos]
       description: Optional window manager used by wisp floating-window workflows.
 
-# Metadata only. Keep examples disabled until collection adapters are qualified.
+# Collection is opt-in. Keep examples disabled until source access/coverage is reviewed.
 # `sources` above continues to mean executable dev/Homebrew selection.
 watch:
   version: 1

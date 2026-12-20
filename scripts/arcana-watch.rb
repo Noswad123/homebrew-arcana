@@ -133,13 +133,13 @@ module ArcanaWatch
 
   def self.registry(data)
     raise Error, "manifest must be a mapping" unless data.is_a?(Hash)
-    return Registry.new([], []) unless data.key?("watch")
+    apps = app_ids(data)
+    return Registry.new([], [], apps: apps) unless data.key?("watch")
 
     watch = object!(data["watch"], %w[version projects relationships], [], "watch")
     unless watch["version"].is_a?(Integer) && watch["version"] == 1
       raise Error, "unsupported watch.version; expected integer 1"
     end
-    apps = app_ids(data)
     projects = {}
     origins = {}
     list!(watch["projects"], "watch.projects").each_with_index do |value, index|
@@ -164,7 +164,7 @@ module ArcanaWatch
     end
     referenced = relationships.values.map { |item| item["source"] }
     raise Error, "watch.projects contains an unreferenced project" unless (projects.keys - referenced).empty?
-    Registry.new(projects.values, relationships.values)
+    Registry.new(projects.values, relationships.values, apps: apps)
   end
 
   def self.validate_yaml_keys!(node)
@@ -200,15 +200,17 @@ module ArcanaWatch
   end
 
   class Registry
-    attr_reader :projects, :relationships
+    attr_reader :projects, :relationships, :app_ids
 
-    def initialize(projects, relationships)
+    def initialize(projects, relationships, apps: [])
       # Own a detached snapshot: never freeze or mutate the caller's manifest.
       @document = JSON.parse(JSON.generate("version" => 1, "projects" => projects.sort_by { |item| item["id"] },
                                          "relationships" => relationships.sort_by { |item| item["id"] }))
       freeze_tree(@document)
       @projects = @document["projects"].each_with_object({}) { |item, result| result[item["id"]] = item }.freeze
       @relationships = @document["relationships"].each_with_object({}) { |item, result| result[item["id"]] = item }.freeze
+      @app_ids = apps.map(&:dup).sort
+      freeze_tree(@app_ids)
       freeze
     end
 

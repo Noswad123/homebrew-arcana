@@ -1,7 +1,8 @@
 # Watch configuration contract
 
 Implemented by [arcana-watch.rb](../../scripts/arcana-watch.rb) for ARC-0065.
-This is a configuration contract, **not a collector or persistent decision store**.
+This module is a configuration contract, **not a collector or persistent decision store**.
+ARC-0066's separate [collection implementation](project-collection.md) consumes it.
 See the [guide](../guides/watch-configuration.md) for validation commands and the
 [project-updates plan](../plans/project-updates.md) for later delivery slices.
 
@@ -15,7 +16,7 @@ bundles are unchanged; no lore or watched-app files are modified.
 keys, rejects duplicate interpreted keys, aliases, YAML merges and object tags, and returns a
 validated `ArcanaWatch::Registry`. `ArcanaWatch.registry(hash)` validates an
 already loaded manifest. The latter cannot detect duplicate keys already discarded
-by another YAML parser; future collection must use the strict loader for files.
+by another YAML parser; collection uses the strict loader for files.
 Schema/URL errors identify the field without echoing its potentially sensitive
 value. No network, subprocesses, credential lookup or state access is required.
 
@@ -36,7 +37,7 @@ Project entries contain exactly:
 | Field | Contract |
 | --- | --- |
 | `id` | Unique stable lowercase alphanumeric/hyphen slug, 1–64 characters, alphanumeric ends. |
-| `adapter` | `github-releases` or `rex-changelog`; a metadata kind, not a shipped fetching implementation. |
+| `adapter` | `github-releases` or `rex-changelog`; selects the separate bounded collection adapter. |
 | `url` | Canonicalizable approved HTTPS repository/changelog location. |
 
 GitHub permits `https://github.com/OWNER/REPO`, optional trailing slash/default
@@ -81,8 +82,10 @@ rejects a changed adapter/location under an existing source ID, and permits
 additional or retired IDs without mutating input. Locations use the same
 normalization as current configuration. It does not persist or retrieve history.
 
-**Future collector obligation:** retain the original identity of retired IDs and
-call this helper against durable history before collection writes. Stateless
+**Implemented collector obligation:** active ARC-0066 checks retain the original
+identity of retired IDs and call this helper against durable history before
+collection writes. Changed relationship app/source identity also requires a new
+relationship ID. Disabled no-ops do not inspect history. Stateless
 `doctor --watch` cannot know whether yesterday's file used a different location;
 passing it alone is not proof of historical identity compatibility. Different
 origins require new IDs, while ordinary filter changes keep evidence identity.
@@ -95,9 +98,9 @@ type change: those do not change which source records an adapter must retrieve.
 Changing a role does not imply adopting evidence. Unknown relationship IDs fail.
 
 The fingerprint is not a timestamp, observation ID, review/adoption marker or
-cross-machine locking protocol. No last-run data exists yet; the collector must
-store successful interval bounds and per-app attempts as specified in the plan.
-No new synchronization implementation or runtime state is introduced here.
+cross-machine locking protocol. The separate collector stores successful interval
+bounds and per-app/source attempts in [local state](project-collection.md#persistence-and-cache-refinement).
+This configuration module itself introduces no runtime state or synchronization.
 
 ## Initial source evidence and limits
 
@@ -115,7 +118,9 @@ Checked-in examples are disabled, with these verified locations:
   whole-repository GitHub fork relationship. The local Djinn history is shallow.
 - **Rex:** `https://www.superlogical.com/rex/changelog`, the public product changelog
   already identified by canonical SP-0001. It is a peer source without a required
-  public Git repository. Parser structure/completeness is not qualified here.
+  public Git repository. This location evidence alone does not qualify parsing;
+  the separate [adapter contract](project-collection.md#source-completeness-and-qualification)
+  describes the implemented single-view parser and its limits.
 
 Source identity checks are not release/channel availability tests, an app-gap
 assessment or a license audit. Historical Herdr README licensing and current
