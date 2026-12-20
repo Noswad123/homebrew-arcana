@@ -1,0 +1,7 @@
+# Guides
+
+Task-oriented instructions for the current checkout. Published and installed
+versions can lag local changes.
+
+- [Watch configuration](watch-configuration.md) — define upstream/peer metadata
+  and validate it without installing tools or checking remote projects.

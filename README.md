@@ -104,6 +104,12 @@ arcana doctor
 that need migration, and outdated casks. HEAD tracking means a fetch/check on
 each `arcana update`, not a guarantee that a build is needed every time.
 
+The current checkout also supports read-only upstream/peer metadata validation via
+`./scripts/arcana doctor --watch`. See the [watch configuration guide](docs/guides/watch-configuration.md)
+for the versioned schema and JSON output. All initial examples are disabled;
+changelog collection, last-run tracking and reports are not implemented yet.
+Checkout edits do not update an already-installed manager.
+
 Or install tools individually (initial installs, after the HEAD formulae are
 published; use Arcana for existing stable-to-HEAD migrations):
 
