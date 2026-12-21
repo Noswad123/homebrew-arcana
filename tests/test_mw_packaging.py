@@ -65,6 +65,64 @@ class MwPackagingTests(unittest.TestCase):
             self.assertIn("V2", text)
             self.assertIn("not converted automatically", text)
 
+    def test_formula_isolates_all_subprocesses_before_config_loading(self):
+        smoke = FORMULA.read_text().split("  test do\n", 1)[1]
+        first_command = smoke.index("shell_output(")
+        for key in ("MW_CONFIG", "NOTES_DIR", "NOTES_DB_PATH", "COMMANDS_DB_PATH",
+                    "INBOX_PATH", "MW_INBOX_PATH", "DASHBOARD_PATH"):
+            self.assertLess(smoke.index(f'ENV["{key}"] ='), first_command)
+        for key in ("SCHEMA_PATH", "NOTES_SCHEMA_PATH"):
+            self.assertLess(smoke.index(f'ENV.delete("{key}")'), first_command)
+        self.assertLess(smoke.index('(testpath/"config.toml").write <<~TOML'),
+                        smoke.index("    TOML\n"))
+        self.assertLess(smoke.index("    TOML\n"), first_command)
+        self.assertIn('db_path = #{ENV.fetch("NOTES_DB_PATH").to_json}', smoke)
+        self.assertIn('File.write(dashboard, dashboard.read.sub(', smoke)
+        self.assertNotRegex(smoke, r"\bdashboard\.write\b")
+
+    def test_formula_discovers_ticket_schema_by_baseline_membership(self):
+        smoke = FORMULA.read_text().split("  test do\n", 1)[1]
+        self.assertIn('assert_includes schemas.fetch("schemas").map { |schema| schema.fetch("domain") }, "ticket"', smoke)
+        self.assertIn('JSON.parse(shell_output("#{bin}/mw schema show ticket --json"))', smoke)
+        self.assertIn('assert_equal "1", ticket_schema.fetch("schemaVersion")', smoke)
+        self.assertIn('assert_equal "ticket", ticket_schema.fetch("domain")', smoke)
+        self.assertIn('assert_equal "ticket", ticket_schema.fetch("schema").fetch("domain")', smoke)
+        self.assertIn('required = ticket_schema.fetch("schema").fetch("meta").fetch("required")', smoke)
+        self.assertIn('assert_kind_of Array, required', smoke)
+        self.assertIn('%w[id domains status apps].each { |field| assert_includes required, field }', smoke)
+        self.assertNotRegex(smoke, r'assert_equal\s+\d+,\s*schemas\.fetch\("schemas"\)\.(?:size|length)')
+        self.assertNotRegex(smoke, r'assert_equal\s+%w\[.*?\],\s*required')
+
+    def test_formula_ingests_ticket_fixtures_before_each_validation(self):
+        smoke = FORMULA.read_text().split("  test do\n", 1)[1]
+        db_switch = 'ENV["NOTES_DB_PATH"] = testpath/"fixture-db/notes.db"'
+        before, phase = smoke.split(db_switch, 1)
+        self.assertIn('ENV["NOTES_DB_PATH"] = testpath/"must-not-create/notes.db"', before)
+        self.assertIn('ENV["COMMANDS_DB_PATH"] = testpath/"must-not-create/commands.db"', before)
+        self.assertEqual(smoke.count('ENV["COMMANDS_DB_PATH"] ='), 1)
+        self.assertEqual(before.count('refute_path_exists testpath/"must-not-create"'), 3)
+        self.assertIn('assert_match "- [x] Package test task", source.read', before)
+        self.assertNotIn("notes ingest", before)
+        fixture = phase.split("ticket.write <<~MARKDOWN\n", 1)[1].split("    MARKDOWN\n", 1)[0]
+        for field in ("id: formula-ticket-valid", "domains: [ticket]", "status: backlog",
+                      "apps: [mind-weaver]", "## Summary", "## Acceptance Criteria",
+                      "## Dependencies", "## Verification", "## Implementation Notes"):
+            self.assertIn(field, fixture)
+        self.assertRegex(fixture, r"## Acceptance Criteria\n\s+- \S")
+        calls = re.findall(r'shell_output\("#\{bin\}/mw notes ([^"\n]+)"(, 1)?\)', phase)
+        self.assertEqual(calls, [("ingest", ""), ("validate --domain ticket", ""),
+                                 ("ingest", ""), ("validate --domain ticket", ", 1")])
+        good, bad = phase.split('(testpath/"notes/bad-ticket.md").write', 1)
+        self.assertIn('assert_match "1 note(s) checked for ticket", validation', good)
+        self.assertIn('assert_match "Validation passed", validation', good)
+        self.assertIn('ticket.read.sub("formula-ticket-valid", "formula-ticket-invalid")', bad)
+        self.assertIn('.sub("status: backlog\\n", "")', bad)
+        for evidence in ("2 note(s) checked for ticket", "bad-ticket.md", "missing meta.status"):
+            self.assertIn(f'assert_match "{evidence}", validation', bad)
+        for section in (good, bad):
+            self.assertIn('assert_path_exists testpath/"fixture-db/notes.db"', section)
+            self.assertIn('refute_path_exists testpath/"must-not-create"', section)
+
     def test_release_rewrite_resets_packaging_revision(self):
         original = FORMULA.read_text()
         self.assertEqual(release.formula_version(original, None), "0.1.3")

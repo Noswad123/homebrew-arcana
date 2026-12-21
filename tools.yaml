@@ -36,7 +36,7 @@ formulae:
     command: numen
     sources:
       commands: [numen]
-    platforms: [macos]
+    platforms: [macos, linux]
     description: Event-driven desktop familiar for the Arcana ecosystem.
   - name: waystone
     update_channel: head

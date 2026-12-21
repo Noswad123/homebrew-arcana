@@ -6,7 +6,6 @@ class Numen < Formula
   head "https://github.com/Noswad123/numen.git", branch: "main"
 
   depends_on "rust" => :build
-  depends_on :macos
 
   def install
     system "cargo", "install", *std_cargo_args
@@ -25,6 +24,11 @@ class Numen < Formula
       register OS services/autostart; the runtime service is separate.
       Validate the embedded artwork without opening a window with:
         numen check-assets
+
+      On Linux, auto mode prefers supported Wayland layer-shell, with ordinary
+      Wayland/X11 windows as fallback. Desktop runtime libraries are required;
+      ordinary windows also need a working graphics stack. See upstream Linux
+      guide for prerequisites and backend limitations.
     EOS
   end
 

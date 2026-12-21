@@ -39,8 +39,11 @@ class FamiliarAndWorktreePackagingTests(unittest.TestCase):
 
     def test_numen_builds_embedded_assets_and_tests_without_gui(self):
         text = (ROOT / "Formula" / "numen.rb").read_text()
-        self.assertIn('depends_on :macos', text)
-        self.assertIn('depends_on "rust" => :build', text)
+        self.assertNotIn('depends_on :macos', text)
+        self.assertEqual(
+            [line.strip() for line in text.splitlines() if line.strip().startswith("depends_on ")],
+            ['depends_on "rust" => :build'],
+        )
         self.assertIn('system "cargo", "install", *std_cargo_args', text)
         test_block = text.split("  test do\n", 1)[1]
         self.assertIn('shell_output("#{bin}/numen check-assets")', test_block)
@@ -48,6 +51,16 @@ class FamiliarAndWorktreePackagingTests(unittest.TestCase):
         self.assertNotIn('/numen run', test_block)
         self.assertNotIn('SDKROOT', text)
         self.assertNotIn('service do', text)
+
+    def test_numen_linux_caveats_distinguish_backends(self):
+        text = (ROOT / "Formula" / "numen.rb").read_text()
+        caveats = " ".join(text.split("  def caveats\n", 1)[1].split("    EOS", 1)[0].split())
+        self.assertRegex(caveats, r"Linux.*auto mode prefers.*Wayland layer-shell")
+        self.assertRegex(caveats, r"ordinary Wayland/X11 windows.*fallback")
+        self.assertRegex(caveats, r"Desktop runtime libraries.*required")
+        self.assertRegex(caveats, r"ordinary windows.*working graphics stack")
+        self.assertRegex(caveats, r"upstream Linux guide.*prerequisites.*backend limitations")
+        self.assertNotRegex(caveats.lower(), r"no native menu|no.*movement|gpu.*required")
 
     def test_numen_launch_guidance_distinguishes_runtime_from_installation(self):
         formula = (ROOT / "Formula" / "numen.rb").read_text()
@@ -130,7 +143,7 @@ puts "ARCANA_TEST_RESULT=" + JSON.generate({
 })
 '''
         for platform, expected in (("macos", {"numen": "numen", "yggdrasil": "ygg"}),
-                                   ("linux", {"yggdrasil": "ygg"})):
+                                   ("linux", {"numen": "numen", "yggdrasil": "ygg"})):
             with self.subTest(platform=platform):
                 env = dict(os.environ, ARCANA_PLATFORM=platform,
                            ARCANA_TOOLS_YAML=str(ROOT / "tools.yaml"),

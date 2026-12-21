@@ -918,6 +918,7 @@ class ArcanaSourceTest < Minitest::Test
       end
       success(cli("use", "dev", "--all", "--dev-root", @dev, env: { "ARCANA_PLATFORM" => platform }))
       assert_equal supported.map { |app| app.fetch("name") }.sort, state["apps"].keys.sort
+      assert state["apps"].key?("numen"), "source --all must select Numen on #{platform}"
       refute state["apps"].key?("arcana")
       refute state["apps"].key?("mind-weaver")
       helper = platform == "macos" ? "wisp-hint-macos" : "wisp-hint-linux"
@@ -926,6 +927,21 @@ class ArcanaSourceTest < Minitest::Test
       success(cli("doctor", env: { "ARCANA_PLATFORM" => platform }))
       assert_no_brew
     end
+  end
+
+  def test_shipped_numen_can_switch_dev_and_brew_on_linux
+    @data = YAML.safe_load(File.read(File.expand_path("../tools.yaml", SCRIPTS)))
+    write_manifest
+    %w[dev brew].each do |kind|
+      path = target(kind, "numen", "numen")
+      executable(path, "#!/bin/sh\nprintf '%s\\n' #{kind}\n")
+      success(select(kind, "numen"))
+      assert_equal kind, state["apps"]["numen"]["source"]
+      assert_equal path, state["apps"]["numen"]["commands"]["numen"]
+      assert_equal kind, success(launch("numen")).strip
+      success(cli("doctor"))
+    end
+    assert_no_brew
   end
 
   def test_installed_layout_loads_packaged_modules_through_public_symlink

@@ -1,6 +1,10 @@
 require "fileutils"
+require "json"
 require "minitest/autorun"
+require "open3"
 require "pathname"
+require "rbconfig"
+require "shellwords"
 require "tmpdir"
 
 module CovenPackagingSandbox
@@ -40,8 +44,9 @@ module CovenPackagingSandbox
 
     attr_reader :bin, :libexec, :pkgshare, :commands, :openssl_dir
 
-    def initialize(root)
+    def initialize(root, cargo_artifact)
       @prefix = root
+      @cargo_artifact = cargo_artifact
       @bin = InstallPath.new(root/"bin")
       @libexec = InstallPath.new(root/"libexec")
       @pkgshare = InstallPath.new(root/"share/coven")
@@ -53,12 +58,13 @@ module CovenPackagingSandbox
     end
 
     def system(*args)
+      raise "unexpected build command: #{args.inspect}" unless args == ["cargo", "install", *std_cargo_args]
+
       @commands << args
       @openssl_dir = ENV.fetch("OPENSSL_DIR")
-      # Stand in for Cargo's compiled output; no runner or source launcher exists.
+      # Fake Cargo output for packaging checks, not a real native Coven binary.
       FileUtils.mkdir_p(bin)
-      (bin/"coven").binwrite("\x7fELFnative executable sentinel\x00")
-      (bin/"coven").chmod(0755)
+      FileUtils.cp(@cargo_artifact, bin/"coven", preserve: true)
     end
   end
 
@@ -68,13 +74,29 @@ end
 
 class CovenPackagingTest < Minitest::Test
   def setup
+    @original_openssl_dir = ENV["OPENSSL_DIR"]
     @tmp = Dir.mktmpdir("coven packaging ")
     root = Pathname.new(@tmp)/"prefix with spaces ' $;"
-    @formula = CovenPackagingSandbox::Coven.new(root)
     @source = Pathname.new(@tmp)/"source"
+    FileUtils.mkdir_p(@source/"bin")
+    FileUtils.mkdir_p(@source/"runner")
+    (@source/"bin/coven").write("Legacy source launcher fixture, deliberately not installed.\n")
+    (@source/"runner/legacy.py").write("Legacy runner fixture, deliberately not installed.\n")
+    @cargo_artifact = @source/"fake cargo probe"
+    @cargo_artifact.write(<<~RUBY)
+      #!#{RbConfig.ruby}
+      require "json"
+      # Packaging probe only; this is not the native Coven executable.
+      keys = %w[PATH COVEN_HOME COVEN_EXAMPLES_DIR COVEN_COMMAND ARCANA_PUBLIC_COVEN]
+      STDOUT.write(JSON.generate(argv: ARGV, env: keys.to_h { |key| [key, ENV[key]] },
+                                 cwd: Dir.pwd, stdin: STDIN.read(4096)))
+      STDERR.write("fake cargo probe stderr\\n")
+      exit 37
+    RUBY
+    @cargo_artifact.chmod(0755)
+    @formula = CovenPackagingSandbox::Coven.new(root, @cargo_artifact)
     @openssl_prefix = root/"openssl stable opt"
     CovenPackagingSandbox::Formula.openssl_prefix = @openssl_prefix
-    @original_openssl_dir = ENV["OPENSSL_DIR"]
     ENV["OPENSSL_DIR"] = "/unrelated inherited openssl"
 
     %w[interactive-demo custom-example].each do |name|
@@ -82,6 +104,8 @@ class CovenPackagingTest < Minitest::Test
       FileUtils.mkdir_p(example)
       (example/"example.json").write("{\"name\":\"#{name}\"}\n")
       (example/"goal.md").write("Packaged #{name} goal\n")
+      FileUtils.mkdir_p(example/"assets/nested")
+      (example/"assets/nested/payload.bin").binwrite("#{name}\x00asset\n")
     end
     Dir.chdir(@source) { @formula.install }
   end
@@ -102,17 +126,21 @@ class CovenPackagingTest < Minitest::Test
   end
 
   def test_build_uses_standard_locked_cargo_install_and_brew_openssl
-    assert_equal [["cargo", "install", *@formula.std_cargo_args]], @formula.commands
+    assert_equal [["cargo", "install", "--locked", "--path", ".", "--root", @formula.bin.parent.to_s]],
+                 @formula.commands
     assert_equal @openssl_prefix.to_s, @formula.openssl_dir
   end
 
-  def test_installs_cargo_binary_without_a_wrapper_or_legacy_runner
+  def test_installs_cargo_artifact_without_a_wrapper_or_legacy_runner
     binary = @formula.bin/"coven"
-    assert_equal "\x7fELFnative executable sentinel\x00", binary.binread
-    assert_equal 0755, binary.stat.mode & 0777
+    assert_equal @cargo_artifact.binread, binary.binread
+    assert_equal @cargo_artifact.stat.mode & 0777, binary.stat.mode & 0777
+    refute binary.symlink?
     refute (@formula.libexec/"runner").exist?
-    refute (@source/"runner").exist?
-    refute (@source/"bin/coven").exist?
+    assert (@source/"runner/legacy.py").file?
+    assert (@source/"bin/coven").file?
+    assert_equal ["coven"], @formula.bin.children.map { |path| path.basename.to_s }
+    assert_equal %w[bin share], @formula.bin.parent.children.map { |path| path.basename.to_s }.sort
   end
 
   def test_examples_are_installed_beside_native_prefix
@@ -120,6 +148,38 @@ class CovenPackagingTest < Minitest::Test
       example = @formula.pkgshare/"examples"/name
       assert_equal "{\"name\":\"#{name}\"}\n", (example/"example.json").read
       assert_equal "Packaged #{name} goal\n", (example/"goal.md").read
+      assert_equal "#{name}\x00asset\n", (example/"assets/nested/payload.bin").binread
     end
+  end
+
+  def test_opt_symlink_preserves_probe_arguments_environment_and_stdio
+    opt = Pathname.new(@tmp)/"opt with spaces ' $;"/"coven"
+    FileUtils.mkdir_p(opt.parent)
+    File.symlink(@formula.bin.parent, opt)
+    physical_cwd = Pathname.new(@tmp)/"working directory ' $;"
+    FileUtils.mkdir_p(physical_cwd)
+    cwd = Pathname.new(@tmp)/"working directory alias"
+    File.symlink(physical_cwd, cwd)
+    args = ["integration", "runtime", "", "space and ' quotes", "$HOME; $(not-a-command)"]
+    input = "bounded stdin roundtrip\n"
+
+    [nil, "", "selected source ' $;"].each do |value|
+      env = %w[COVEN_HOME COVEN_EXAMPLES_DIR COVEN_COMMAND ARCANA_PUBLIC_COVEN].to_h do |key|
+        [key, value]
+      end.merge("PATH" => "")
+      command = Shellwords.join([(opt/"bin/coven").to_s, *args])
+      stdout, stderr, status = Open3.capture3(env, command, stdin_data: input, chdir: cwd.to_s)
+
+      assert_equal({ "argv" => args, "env" => env, "cwd" => cwd.realpath.to_s, "stdin" => input },
+                   JSON.parse(stdout))
+      assert_equal "fake cargo probe stderr\n", stderr
+      assert_equal 37, status.exitstatus
+    end
+  end
+
+  def test_formula_structurally_pairs_native_help_routes_with_expected_flags
+    source = File.read(File.expand_path("../Formula/coven.rb", __dir__))
+    assert_includes source, 'assert_match "--state-root", shell_output("#{bin}/coven integration runtime --help")'
+    assert_includes source, 'assert_match "--from-kitsune", shell_output("#{bin}/coven agent report-native --help")'
   end
 end

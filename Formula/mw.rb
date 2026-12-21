@@ -43,16 +43,8 @@ class Mw < Formula
   test do
     require "json"
 
-    assert_match "MindWeaver Rust port", shell_output("#{bin}/mw --help")
-    # Cargo's version is currently 0.1.0, independent of Homebrew's 0.1.3_3
-    # migration baseline. Do not inject a fake upstream release version.
-    cli_version = shell_output("#{bin}/mw version --short").strip
-    assert_match(/\A\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\z/, cli_version)
-    assert_equal "mw #{cli_version}", shell_output("#{bin}/mw --version").strip
-    assert_match "--require-task-safety-v1", shell_output("#{bin}/mw todos sync --help")
-
-    # Machine-readable APIs must work against an isolated config without
-    # creating a database, notes, or a dashboard. Never read a user's notes.
+    # Isolate every subprocess, including help/version. Machine-readable APIs
+    # must not create a database, notes, or a dashboard. Never read user notes.
     ENV["MW_CONFIG"] = testpath/"config.toml"
     ENV["NOTES_DIR"] = testpath/"notes"
     ENV["NOTES_DB_PATH"] = testpath/"must-not-create/notes.db"
@@ -60,12 +52,22 @@ class Mw < Formula
     ENV["INBOX_PATH"] = testpath/"notes/inbox.md"
     ENV["MW_INBOX_PATH"] = testpath/"notes/inbox.md"
     ENV["DASHBOARD_PATH"] = testpath/"notes/dashboard.md"
+    ENV.delete("SCHEMA_PATH")
+    ENV.delete("NOTES_SCHEMA_PATH")
     (testpath/"config.toml").write <<~TOML
       notes_dir = #{ENV.fetch("NOTES_DIR").to_json}
       db_path = #{ENV.fetch("NOTES_DB_PATH").to_json}
       inbox_path = #{ENV.fetch("MW_INBOX_PATH").to_json}
       dashboard_path = #{ENV.fetch("DASHBOARD_PATH").to_json}
     TOML
+
+    assert_match "MindWeaver Rust port", shell_output("#{bin}/mw --help")
+    # Cargo's version is currently 0.1.0, independent of Homebrew's 0.1.3_3
+    # migration baseline. Do not inject a fake upstream release version.
+    cli_version = shell_output("#{bin}/mw version --short").strip
+    assert_match(/\A\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\z/, cli_version)
+    assert_equal "mw #{cli_version}", shell_output("#{bin}/mw --version").strip
+    assert_match "--require-task-safety-v1", shell_output("#{bin}/mw todos sync --help")
 
     config = JSON.parse(shell_output("#{bin}/mw config json"))
     assert_equal "1", config.fetch("schemaVersion")
@@ -76,6 +78,14 @@ class Mw < Formula
     assert_equal "1", schemas.fetch("schemaVersion")
     assert_kind_of Array, schemas.fetch("schemas")
     refute_empty schemas.fetch("schemas")
+    assert_includes schemas.fetch("schemas").map { |schema| schema.fetch("domain") }, "ticket"
+    ticket_schema = JSON.parse(shell_output("#{bin}/mw schema show ticket --json"))
+    assert_equal "1", ticket_schema.fetch("schemaVersion")
+    assert_equal "ticket", ticket_schema.fetch("domain")
+    assert_equal "ticket", ticket_schema.fetch("schema").fetch("domain")
+    required = ticket_schema.fetch("schema").fetch("meta").fetch("required")
+    assert_kind_of Array, required
+    %w[id domains status apps].each { |field| assert_includes required, field }
     refute_path_exists testpath/"must-not-create"
     refute_path_exists testpath/"notes"
 
@@ -122,9 +132,50 @@ class Mw < Formula
     manifest = JSON.parse((testpath/"notes/.dashboard.md.mw.json").read)
     assert_equal "1", manifest.fetch("schemaVersion")
     assert_equal "dashboard-writeback", manifest.fetch("kind")
-    dashboard.write dashboard.read.sub("- [ ] Package test task", "- [x] Package test task")
+    # Homebrew Pathname.write refuses to overwrite an existing file.
+    File.write(dashboard, dashboard.read.sub("- [ ] Package test task", "- [x] Package test task"))
     shell_output("#{bin}/mw todos sync --require-task-safety-v1")
     assert_match "- [x] Package test task", source.read
+    refute_path_exists testpath/"must-not-create"
+
+    # Domain validation reads indexed notes. Only this phase may create a DB;
+    # the environment overrides the sentinel db_path already saved in TOML.
+    ENV["NOTES_DB_PATH"] = testpath/"fixture-db/notes.db"
+    ticket = testpath/"notes/ticket.md"
+    ticket.write <<~MARKDOWN
+      ---
+      id: formula-ticket-valid
+      domains: [ticket]
+      status: backlog
+      apps: [mind-weaver]
+      ---
+      # Package ticket
+      ## Summary
+      Exercise ticket validation using package fixtures only.
+      ## Acceptance Criteria
+      - Ticket validation checks an ingested note.
+      ## Dependencies
+      None.
+      ## Verification
+      Homebrew package test.
+      ## Implementation Notes
+      Keep the database isolated from user data.
+    MARKDOWN
+    shell_output("#{bin}/mw notes ingest")
+    validation = shell_output("#{bin}/mw notes validate --domain ticket")
+    assert_match "1 note(s) checked for ticket", validation
+    assert_match "Validation passed", validation
+    assert_path_exists testpath/"fixture-db/notes.db"
+    refute_path_exists testpath/"must-not-create"
+
+    (testpath/"notes/bad-ticket.md").write ticket.read.sub("formula-ticket-valid", "formula-ticket-invalid")
+                                                     .sub("status: backlog\n", "")
+    shell_output("#{bin}/mw notes ingest")
+    validation = shell_output("#{bin}/mw notes validate --domain ticket", 1)
+    assert_match "2 note(s) checked for ticket", validation
+    assert_match "bad-ticket.md", validation
+    assert_match "missing meta.status", validation
+    assert_path_exists testpath/"fixture-db/notes.db"
     refute_path_exists testpath/"must-not-create"
   end
 end
