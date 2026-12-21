@@ -15,7 +15,7 @@ class Arcana < Formula
     pkgshare.install "tools.yaml", "Formula", "Casks"
     pkgshare.install "scripts/arcana-source.rb", "scripts/arcana-dispatch.rb", "scripts/arcana-watch.rb"
     pkgshare.install "scripts/arcana-collect.rb", "scripts/arcana-collect-state.rb", "scripts/arcana-collect-adapters.rb"
-    pkgshare.install "scripts/arcana-archive.rb", "scripts/arcana-export.rb"
+    pkgshare.install "scripts/arcana-archive.rb", "scripts/arcana-archive-destination.rb", "scripts/arcana-export.rb"
   end
 
   test do

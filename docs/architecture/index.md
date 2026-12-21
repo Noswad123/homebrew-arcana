@@ -8,4 +8,5 @@ and unresolved activation, deployment and external-integration inputs.
 - [Project collection](project-collection.md) — incremental coverage, source
   adapters, co-committed parsed page baselines and private local state.
 - [Changelog archives](changelog-archives.md) — retained source-fact rendering,
-  managed-file protection, shared locking and individually atomic publication.
+  destination precedence, Git-compatible file safety, local destination locking
+  and individually atomic writes (not Git publication or checkpoint sync).

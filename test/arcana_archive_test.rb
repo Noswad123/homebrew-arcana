@@ -10,6 +10,7 @@ class ArcanaArchiveTest < Minitest::Test
   include ArcanaTestMethodStub
 
   def setup
+    @previous_archive_override = ENV.delete("ARCANA_CHANGELOG_DIR")
     @tmp = Dir.mktmpdir("arcana-archive-", ENV.fetch("TMPDIR"))
     @path = File.join(@tmp, "state", "updates", "state.json")
     @root = File.join(File.dirname(@path), "changelogs")
@@ -25,6 +26,8 @@ class ArcanaArchiveTest < Minitest::Test
 
   def teardown
     FileUtils.remove_entry(@tmp) if @tmp && File.exist?(@tmp)
+  ensure
+    @previous_archive_override.nil? ? ENV.delete("ARCANA_CHANGELOG_DIR") : ENV["ARCANA_CHANGELOG_DIR"] = @previous_archive_override
   end
 
   def relationship(app, id, source = "github")

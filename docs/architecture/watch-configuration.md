@@ -29,8 +29,20 @@ symlinked public entrypoint without invoking Homebrew to resolve its prefix.
 ## Version 1 schema
 
 No `watch` field means an empty version-1 registry. A present section permits only
-`version`, `projects`, and `relationships`, all required. `version` must be integer
+`version`, `projects`, and `relationships`, all required, plus optional
+`archive_directory`. `version` must be integer
 1; both collections must be arrays. There is no implicit upgrade/coercion.
+
+`archive_directory`, when present, is a nonblank valid UTF-8 (or ASCII) string of
+at most 4096 characters without control/format characters. It must be a normalized
+absolute path, `~/...` (also bare `~`), or literal `${NOTES_DIR}/...`. Empty,
+relative, repeated/trailing slash, `.`/`..`, other variable and backtick spellings
+are rejected. The validator uses synthetic portable roots: no environment lookup
+or destination filesystem access. `Registry#archive_directory` and `to_h` retain
+the frozen raw value, not an expanded path; absent settings remain absent in JSON.
+Doctor therefore does not establish effective destination readiness. The
+[destination resolver](changelog-archives.md#api--interfaces) handles precedence,
+supported expansion and existing-notes-root validation for active writes.
 
 Project entries contain exactly:
 
@@ -94,7 +106,7 @@ origins require new IDs, while ordinary filter changes keep evidence identity.
 version, relationship/app/source identity, canonical source adapter/location,
 channels and platforms. It changes when those coverage inputs change, but not
 when YAML/preference order, enabled state, rationale, interests or relationship
-type change: those do not change which source records an adapter must retrieve.
+type or archive destination change: those do not change which source records an adapter must retrieve.
 Changing a role does not imply adopting evidence. Unknown relationship IDs fail.
 
 The fingerprint is not a timestamp, observation ID, review/adoption marker or
@@ -104,7 +116,10 @@ This configuration module itself introduces no runtime state or synchronization.
 
 ## Initial source evidence and limits
 
-Checked-in examples are disabled, with these verified locations:
+The user enabled all verified collectable relationships in the
+[source coverage map](../guides/watch-configuration.md#edit-the-existing-manifest).
+Inspect `doctor --watch`; destination changes preserve these flags.
+Verified source locations and historical provenance are:
 
 - **Herdr:** `https://github.com/herdrdev/herdr`. Kitsune's README identifies the
   fork; its historical README at `e8174caeb7dd2fc68898644d7cb996c7140f428c`
@@ -121,6 +136,21 @@ Checked-in examples are disabled, with these verified locations:
   public Git repository. This location evidence alone does not qualify parsing;
   the separate [adapter contract](project-collection.md#source-completeness-and-qualification)
   describes the implemented single-view parser and its limits.
+- **Lazygit:** `https://github.com/jesseduffield/lazygit`, verified through public
+  repository metadata. Yggdrasil's relationship is peer/inspiration with planned
+  incorporation, not an existing fork/import claim. Collection is enabled; this
+  metadata change did not fetch releases or begin integration work.
+- **Superfile:** `https://github.com/yorukot/superfile`, verified public repository;
+  Wyrm's README explicitly declares a Superfile fork. This is documented lineage,
+  not an independently inspected shared Git commit or code-reuse license audit.
+- **Orca:** `https://github.com/stablyai/orca`, and **cmux:**
+  `https://github.com/manaflow-ai/cmux`, verified public repositories. Existing
+  Arcana evaluations dated 2026-11-24, with 2026-12-06 routing updates, explicitly
+  compare them with Kitsune/Coven/Djinn. Orca's setup/worktree research also routes
+  to Yggdrasil. These are peer/context mappings, not current feature-absence evidence.
+- **Rex fan-out:** existing SP-0001 explicitly compares Rex against
+  Kitsune/Coven/Djinn boundaries, so the single Rex source informs all three.
+  Comparison interests do not automatically filter facts or authorize implementation.
 
 Source identity checks are not release/channel availability tests, an app-gap
 assessment or a license audit. Historical Herdr README licensing and current

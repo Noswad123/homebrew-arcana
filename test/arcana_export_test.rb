@@ -36,6 +36,7 @@ class ArcanaExportTest < Minitest::Test
   end
 
   def setup
+    @previous_archive_override = ENV.delete("ARCANA_CHANGELOG_DIR")
     # The runner supplies a disk-backed TMPDIR; never fall back to the OS temp root.
     @tmp = Dir.mktmpdir("arcana-export-", ENV.fetch("TMPDIR"))
     @state_home = File.join(@tmp, "state")
@@ -57,6 +58,8 @@ class ArcanaExportTest < Minitest::Test
 
   def teardown
     FileUtils.remove_entry(@tmp) if @tmp && File.exist?(@tmp)
+  ensure
+    @previous_archive_override.nil? ? ENV.delete("ARCANA_CHANGELOG_DIR") : ENV["ARCANA_CHANGELOG_DIR"] = @previous_archive_override
   end
 
   def relationship(id, app, source, enabled = true)
@@ -79,18 +82,18 @@ class ArcanaExportTest < Minitest::Test
       "platform" => nil, "prerelease" => false }.merge(extra)
   end
 
-  def check(apps: ["alpha"], archiver: nil)
+  def check(apps: ["alpha"], archiver: nil, since: nil)
     ArcanaCollect::Collector.new(registry: registry, store: @store, adapters: @adapters,
-                                 clock: -> { @now }, archiver: archiver).check(apps: apps)
+                                 clock: -> { @now }, archiver: archiver).check(apps: apps, since: since)
   end
 
   def exporter
     ArcanaArchive::Exporter.new(registry: registry, store: @store)
   end
 
-  def seed(apps: ["alpha"])
+  def seed(apps: ["alpha"], since: nil)
     @adapters.entries["github"] = [entry]
-    result = check(apps: apps)
+    result = check(apps: apps, since: since)
     assert_equal "success", result["status"]
     assert_equal "success", result.fetch("archive")["status"]
     result
@@ -292,7 +295,9 @@ class ArcanaExportTest < Minitest::Test
     end
     assert_empty @adapters.calls
     assert_empty Dir.children(@tmp)
-    shipped = ArcanaWatch.load(File.join(ROOT, "tools.yaml"))
+    data = YAML.safe_load(File.read(File.join(ROOT, "tools.yaml")))
+    data.fetch("watch").fetch("relationships").each { |item| item["enabled"] = false }
+    shipped = ArcanaWatch.registry(data)
     refute shipped.relationships.empty?
     assert shipped.relationships.values.all? { |item| !item["enabled"] }
     result = ArcanaCollect::Collector.new(registry: shipped, store: @store, adapters: @adapters,
@@ -315,7 +320,7 @@ class ArcanaExportTest < Minitest::Test
 
   def test_historical_collection_dates_and_retired_app_paths_export_offline
     @now = Time.utc(2020, 1, 2, 23, 59)
-    seed
+    seed(since: "2020-01-01T00:00:00.000000Z")
     state = @store.read
     historical = "../retired.app/path"
     state["relationships"]["retired-github"] = ArcanaCollect::Store.copy(state["relationships"]["alpha-github"])
@@ -343,13 +348,13 @@ class ArcanaExportTest < Minitest::Test
   end
 
   def prepare_cli
-    @home, @bin, @cwd = %w[home bin cwd].map { |name| File.join(@tmp, name) }
-    [@home, @bin, @cwd].each { |path| FileUtils.mkdir_p(path, mode: 0o700) }
+    @home, @bin, @cwd, @notes = %w[home bin cwd notes].map { |name| File.join(@tmp, name) }
+    [@home, @bin, @cwd, @notes].each { |path| FileUtils.mkdir_p(path, mode: 0o700) }
     @manifest = File.join(@tmp, "tools.yaml")
     @guard = File.join(@tmp, "guard.rb")
     @trap_log = File.join(@tmp, "forbidden.log")
     @env = {
-      "HOME" => @home, "PATH" => @bin, "TMPDIR" => @tmp,
+      "HOME" => @home, "PATH" => @bin, "TMPDIR" => @tmp, "NOTES_DIR" => @notes,
       "XDG_STATE_HOME" => @state_home, "XDG_CONFIG_HOME" => File.join(@tmp, "config"),
       "XDG_CACHE_HOME" => File.join(@tmp, "cache"), "XDG_DATA_HOME" => File.join(@tmp, "data"),
       "ARCANA_TOOLS_YAML" => @manifest, "ARCANA_BIN_DIR" => File.join(@tmp, "launchers"),
@@ -665,7 +670,7 @@ class ArcanaExportTest < Minitest::Test
     bin, share = File.join(prefix, "bin"), File.join(prefix, "share", "arcana")
     FileUtils.mkdir_p([bin, share], mode: 0o700)
     FileUtils.cp(File.join(SCRIPTS, "arcana"), File.join(bin, "arcana"))
-    %w[arcana-watch.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-archive.rb arcana-export.rb arcana-collect.rb].each do |name|
+    %w[arcana-watch.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-archive-destination.rb arcana-archive.rb arcana-export.rb arcana-collect.rb].each do |name|
       FileUtils.cp(File.join(SCRIPTS, name), File.join(share, name))
     end
     File.write(File.join(share, "tools.yaml"), YAML.dump(@data))
@@ -691,7 +696,7 @@ class ArcanaExportTest < Minitest::Test
   def test_each_missing_installed_export_dependency_fails_cleanly
     prepare_cli
     script, share = installed_layout
-    %w[arcana-export.rb arcana-archive.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-watch.rb].each do |name|
+    %w[arcana-export.rb arcana-archive.rb arcana-archive-destination.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-watch.rb].each do |name|
       path = File.join(share, name)
       File.unlink(path)
       begin

@@ -6,13 +6,15 @@ ARC-0066 implements bounded collection and last-run tracking in this checkout.
 Checks collect enabled upstream/peer release sources into private local state;
 they do not install/update packages, change executable selections, launch apps,
 clone repositories, create tickets, run agents, or make review/adoption decisions.
-After collection commits, active checks automatically write private dated
+After collection commits, active checks automatically write dated
 [changelog archives](changelog-archives.md). Review, analysis and tickets belong
 to an external user/agent; no review/opportunity/report layer or scheduler is provided.
 
-All three relationships in the checked-in `tools.yaml` remain **disabled**.
+Inspect `doctor --watch` and the [source map](watch-configuration.md#edit-the-existing-manifest)
+for current enabled relationships. OpenCode/Superfile and the documented
+cross-app peer relationships are enabled at the user's request.
 Only sources referenced by enabled relationships selected for a check contact the
-network. Activation is a future, explicit user-reviewed edit of the existing
+network. Destination changes do not toggle flags. Further activation is an explicit user-reviewed edit of the existing
 relationship's `enabled` flag, not a consequence of validation or installation.
 Review source scope and coverage limits before authorizing that edit.
 
@@ -51,9 +53,13 @@ installed CLI, macOS and Homebrew runtime acceptance are not established here.
 
 1. Validate the manifest and targets. With no selected enabled relationships,
    return `disabled` without network access, state reads/writes, directories or a lock.
-2. Lock local state, check stored identities, and capture run start. A new
-   relationship/coverage generation defaults to the preceding **30 days** unless
-   given an explicit `--since`. Date-only input means inclusive midnight UTC;
+2. Resolve the archive destination before fetching or locking state. Invalid
+   configured paths/bases fail without network access; `${NOTES_DIR}` must name
+   an existing normalized absolute directory. Doctor validates raw spelling only.
+   Then lock local state, check stored identities, and capture run start. A new
+   relationship/coverage generation defaults to **January 1, 2025 UTC**, inclusive,
+   unless given an explicit `--since`. This is a conservative collection boundary,
+   not a detected fork date or proof that a feature is missing. Date-only input means inclusive midnight UTC;
    RFC3339 input requires a timezone and accepts up to six fractional digits.
 3. Collect each shared source for the oldest required interval, then commit its
    observations/revisions and successful coverage together. Checkpoints end at
@@ -67,7 +73,37 @@ installed CLI, macOS and Homebrew runtime acceptance are not established here.
 5. After final collection state is committed, render all retained revisions for
    requested apps under the same Store lock. Collection `status` and `archive.status`
    are separate: archive failure exits 1 without undoing facts or coverage. Retry
-   with offline `./scripts/arcana export` rather than fetching again solely to archive.
+    with offline `./scripts/arcana export` rather than fetching again solely to archive.
+
+Destination precedence is explicit `ARCANA_CHANGELOG_DIR`, then
+`watch.archive_directory`, then the original XDG-local default only if neither is
+configured. Changing it does not reset coverage or source origins. See the
+[archive guide](changelog-archives.md) for portable configuration, Git read-only
+sharing and destination-lock safety. Reading committed Markdown on another dev
+machine needs no Arcana/check/export/local state. Git does not transfer checkpoints:
+a fresh collecting host fetches an initial baseline again. Prefer one collecting
+host and pause it before pull/merge/checkout replaces archive files.
+
+### Existing collectors and the January 2025 default
+
+Saved `required_from` ranges are preserved, including an older rolling-window
+baseline or an explicit initial override. A new default does not silently rewrite
+them. To extend an existing collecting host to January 2025, run this **once**:
+
+```bash
+./scripts/arcana check --all --since 2025-01-01
+```
+
+This command fetches enabled sources and saves state/archives; it is not a dry run.
+After success, ordinary checks resume from saved successful coverage with the
+48-hour overlap, rather than restarting in January on every poll. A failed
+backfill keeps the earlier requirement for retry without discarding old success,
+observations or files. Earlier/later explicit initial `--since` choices still
+persist. No fork-history detection or feature comparison is performed.
+
+The boundary uses available source publication/update dates; an older release
+edited after the boundary and undated entries can still be retained. Archive
+filenames continue to use UTC collection day, not the baseline or publication date.
 
 ## Edge Cases
 
@@ -111,15 +147,16 @@ is sent only to `api.github.com`, never logged or stored.
 
 ## Example usage
 
-These are documentation examples, not executed acceptance checks. With the
-unchanged checked-in manifest, the check is a disabled no-op:
+These are documentation examples, not executed acceptance checks. Inspect flags
+first: with the current manifest, `check --all` fetches configured enabled sources;
+it is **not** a disabled no-op and requires a valid archive destination/base.
 
 ```bash
 ./scripts/arcana doctor --watch --format json
 ./scripts/arcana check --all --format json
 ```
 
-Only after separate, explicit source-activation review, a user could request:
+With authorized enabled sources, a user could request:
 
 ```bash
 ./scripts/arcana check kitsune djinn
@@ -127,7 +164,7 @@ Only after separate, explicit source-activation review, a user could request:
 ```
 
 The latter date must be no later than run start and must not skip an existing
-uncovered interval. Neither example authorizes changing the disabled flags.
+uncovered interval. Neither example authorizes changing flags or deployment.
 
 ## Related files
 

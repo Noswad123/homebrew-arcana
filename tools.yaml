@@ -96,23 +96,36 @@ optional:
 # `sources` above continues to mean executable dev/Homebrew selection.
 watch:
   version: 1
+  archive_directory: "${NOTES_DIR}/Projects/software-projects/jamal-arcana/planning/changelogs"
   projects:
+    - id: cmux
+      adapter: github-releases
+      url: https://github.com/manaflow-ai/cmux
     - id: herdr
       adapter: github-releases
       url: https://github.com/herdrdev/herdr
+    - id: lazygit
+      adapter: github-releases
+      url: https://github.com/jesseduffield/lazygit
     - id: opencode
       adapter: github-releases
       url: https://github.com/anomalyco/opencode
+    - id: orca
+      adapter: github-releases
+      url: https://github.com/stablyai/orca
     - id: rex
       adapter: rex-changelog
       url: https://www.superlogical.com/rex/changelog
+    - id: superfile
+      adapter: github-releases
+      url: https://github.com/yorukot/superfile
   relationships:
     - id: kitsune-herdr
       app: kitsune
       source: herdr
       type: upstream
       rationale: Documented Herdr fork with a verified shared ancestor; review upstream changes before deciding on adoption.
-      enabled: false
+      enabled: true
       interests: [terminal-workspaces, input, rendering]
       channels: [stable, prerelease]
     - id: kitsune-rex
@@ -120,7 +133,7 @@ watch:
       source: rex
       type: peer
       rationale: Unrelated terminal product; compare useful capabilities without assuming Git ancestry or a missing feature.
-      enabled: false
+      enabled: true
       interests: [terminal-workspaces, automation, recovery]
       channels: [stable, prerelease]
       platforms: [server, mac, ios, windows]
@@ -129,6 +142,94 @@ watch:
       source: opencode
       type: upstream
       rationale: OpenCode-derived embedded UI documentation and license identify this project; exact imported revision remains unverified.
-      enabled: false
+      enabled: true
       interests: [agent-ui, native-execution]
+      channels: [stable, prerelease]
+    - id: yggdrasil-lazygit
+      app: yggdrasil
+      source: lazygit
+      type: peer
+      rationale: Planned incorporation of Lazygit into Yggdrasil; collect release history for external comparison, without claiming an existing fork or imported component.
+      enabled: true
+      interests: [git-ui, staging, diffs, history, branches, worktrees]
+      channels: [stable, prerelease]
+    - id: wyrm-superfile
+      app: wyrm
+      source: superfile
+      type: upstream
+      rationale: Wyrm's README declares a Superfile fork; collect upstream file-manager releases without treating announcements as verified missing features.
+      enabled: true
+      interests: [file-browsing, file-operations, previews, navigation, terminal-ui]
+      channels: [stable, prerelease]
+    - id: kitsune-cmux
+      app: kitsune
+      source: cmux
+      type: peer
+      rationale: Existing cmux comparison identifies terminal workspace and generic presentation ideas for Kitsune, not code ancestry or agent-policy ownership.
+      enabled: true
+      interests: [terminal-workspaces, panes, tabs, input, rendering, generic-status]
+      channels: [stable, prerelease]
+    - id: kitsune-orca
+      app: kitsune
+      source: orca
+      type: peer
+      rationale: Existing Orca comparison identifies generic terminal workspace and automation interfaces for Kitsune; retired agent inference remains outside its role.
+      enabled: true
+      interests: [terminal-workspaces, terminal-api, layout, automation, generic-status]
+      channels: [stable, prerelease]
+    - id: coven-cmux
+      app: coven
+      source: cmux
+      type: peer
+      rationale: Existing cmux assessment routes cross-runtime observation and coordination semantics to Coven, rather than treating terminal status as native execution authority.
+      enabled: true
+      interests: [cross-runtime-observation, coordination, activity-status, attention]
+      channels: [stable, prerelease]
+    - id: coven-orca
+      app: coven
+      source: orca
+      type: peer
+      rationale: Existing Orca comparison targets Coven for cross-runtime workspaces, groups and coordination; collecting source facts does not enable dispatch or adopt its architecture.
+      enabled: true
+      interests: [coordination, workspaces, groups, observations, attention]
+      channels: [stable, prerelease]
+    - id: coven-rex
+      app: coven
+      source: rex
+      type: peer
+      rationale: Existing Rex feature extraction includes Coven's cross-runtime coordination and observation boundaries; protocol claims are comparison evidence, not task-completion authority.
+      enabled: true
+      interests: [coordination, observations, program-status, automation, remote-access]
+      channels: [stable, prerelease]
+    - id: djinn-cmux
+      app: djinn
+      source: cmux
+      type: peer
+      rationale: Existing cmux assessment routes authoritative native facts, sessions and execution policy to Djinn; this is inspiration rather than an upstream import.
+      enabled: true
+      interests: [agent-integration, native-execution, sessions, permissions]
+      channels: [stable, prerelease]
+    - id: djinn-orca
+      app: djinn
+      source: orca
+      type: peer
+      rationale: Existing Orca comparison explicitly includes Djinn's native execution, session and policy responsibilities without claiming absent features or shared ancestry.
+      enabled: true
+      interests: [native-execution, sessions, permissions, agent-ui, automation]
+      channels: [stable, prerelease]
+    - id: djinn-rex
+      app: djinn
+      source: rex
+      type: peer
+      rationale: Existing Rex feature extraction includes Djinn-owned native agent and policy boundaries; terminal automation is not a replacement for native runtime authority.
+      enabled: true
+      interests: [agent-integration, native-execution, permissions, automation]
+      channels: [stable, prerelease]
+    - id: yggdrasil-orca
+      app: yggdrasil
+      source: orca
+      type: peer
+      rationale: Existing Orca-derived research routes worktree setup and authorization questions to the Yggdrasil extraction; this is bounded inspiration, not an implemented trust or launch feature.
+      enabled: true
+      interests: [worktrees, project-setup, setup-authorization]
       channels: [stable, prerelease]

@@ -12,14 +12,17 @@ migration procedures.
 - [Architecture](architecture/index.md) — implemented configuration and
   [collection contracts](architecture/project-collection.md), including local
   last-run state, bounded source adapters and
-  [archive contracts](architecture/changelog-archives.md). Checked-in sources remain disabled;
+   [archive contracts](architecture/changelog-archives.md). Inspect `doctor --watch`
+   for enabled flags; collection and archive destination configuration are separate;
   installed CLI use requires explicit publication and refresh.
 
 ## Scope and remaining inputs
 
 - [Plans](plans/index.md) — proposed changes, separate from installed behavior.
-- [Project updates](plans/project-updates.md) — collection and local changelog
-  stashing only; external users/agents own analysis and tickets. Offline archive
-  and regression tests passed. Canonical tickets own verification and acceptance;
+- [Project updates](plans/project-updates.md) — collection and changelog stashing
+  among Darkness tickets, with manual Git sharing for reading without Arcana/refetch;
+  external users/agents own analysis and tickets. Git does not transfer checkpoints.
+  Offline regressions passed, and an offline export reused existing collected facts.
+  Canonical tickets own verification and acceptance;
   checkout implementation does not establish installed/macOS/Homebrew runtime
   qualification or human acceptance. Scheduling is deferred, not configured.

@@ -14,6 +14,7 @@ class ArcanaCollectTest < Minitest::Test
   ROOT = File.expand_path("..", __dir__)
   SCRIPTS = File.join(ROOT, "scripts")
   DAY = 86_400
+  JAN_2025 = "2025-01-01T00:00:00.000000Z"
 
   class FakeAdapters
     attr_reader :calls
@@ -55,6 +56,7 @@ class ArcanaCollectTest < Minitest::Test
   end
 
   def setup
+    @previous_archive_override = ENV.delete("ARCANA_CHANGELOG_DIR")
     @tmp = Dir.mktmpdir("arcana collect tests ", ENV.fetch("TMPDIR"))
     @path = File.join(@tmp, "state", "arcana", "updates", "state.json")
     @store = ArcanaCollect::Store.new(@path, lock_timeout: 0.15)
@@ -73,6 +75,8 @@ class ArcanaCollectTest < Minitest::Test
 
   def teardown
     FileUtils.remove_entry(@tmp) if @tmp && File.exist?(@tmp)
+  ensure
+    @previous_archive_override.nil? ? ENV.delete("ARCANA_CHANGELOG_DIR") : ENV["ARCANA_CHANGELOG_DIR"] = @previous_archive_override
   end
 
   def stamp(time = @now)
@@ -120,18 +124,28 @@ class ArcanaCollectTest < Minitest::Test
     @store.locked { @store.write(state) }
   end
 
-  def test_first_run_is_thirty_day_baseline_and_does_not_ingest_ancient_entries
-    lower = stamp(@now - 30 * DAY)
-    @adapters.entries["github"] = [entry("1"), entry("2", "published_at" => stamp(@now - 90 * DAY),
-                                                  "updated_at" => stamp(@now - 90 * DAY)),
-                                    entry("3", "published_at" => lower, "updated_at" => lower)]
+  def test_first_run_starts_inclusively_at_january_2025_and_retains_edits_and_undated_entries
+    lower = JAN_2025
+    ancient = stamp(Time.utc(2024, 12, 31, 23, 59, 59))
+    @adapters.entries["github"] = [entry("1"),
+                                    entry("2", "published_at" => stamp(Time.utc(2026, 1, 1)),
+                                               "updated_at" => stamp(Time.utc(2026, 1, 1))),
+                                    entry("3", "published_at" => lower, "updated_at" => lower),
+                                    entry("4", "published_at" => ancient, "updated_at" => ancient),
+                                    entry("5", "published_at" => ancient, "updated_at" => lower),
+                                    entry("6", "published_at" => nil, "updated_at" => nil),
+                                    entry("7", "published_at" => stamp(Time.utc(2025, 7, 1)),
+                                               "updated_at" => stamp(Time.utc(2025, 7, 1)))]
     result = run_check
     assert_equal "success", result["status"]
     assert_equal lower, @adapters.calls.fetch(0)["retain_from"]
     assert_equal [], @adapters.calls.fetch(0)["known_ids"]
     assert_equal({}, @adapters.calls.fetch(0)["cached_pages"])
     state = @store.read
-    assert_equal %w[github:1 github:3], state["observations"].keys.sort
+    assert_equal %w[github:1 github:2 github:3 github:5 github:6 github:7], state["observations"].keys.sort
+    assert_equal 1, result["sources"]["github"]["counts"]["undated"]
+    assert_includes result["sources"]["github"]["notes"], ArcanaCollect::Adapters::UNDATED_NOTE
+    assert_equal lower, result["sources"]["github"]["from"]
     assert_equal({ "required_from" => lower, "intervals" => [[lower, stamp]] }, coverage(state))
     assert_equal [[lower, stamp]], state["sources"]["github"]["intervals"]
     assert_equal stamp, state["apps"]["alpha"]["successful_at"]
@@ -185,7 +199,7 @@ class ArcanaCollectTest < Minitest::Test
     unchanged = { "status" => 304, "headers" => { "link" => "<#{page}>; rel=\"first\"" }, "body" => "" }
     transport = PageTransport.new([ok, unchanged, unchanged, ok])
     @adapters = ArcanaCollect::Adapters.new(transport: transport)
-    run_check
+    run_check(since: stamp(first - 30 * DAY))
     assert_equal ["github:3"], @store.read["observations"].keys
     cache = @store.read["sources"]["github"]["pages"].fetch(page)
     assert_equal %w[2 3], cache["entries"].map { |item| item["external_id"] }
@@ -225,9 +239,10 @@ class ArcanaCollectTest < Minitest::Test
     @now += 5 * DAY
     result = run_check
     assert_equal stamp(first - 2 * DAY), result["sources"]["github"]["from"]
-    assert_equal stamp(first - 30 * DAY), @adapters.calls.last["retain_from"]
-    assert_equal [[stamp(first - 30 * DAY), stamp]], coverage["intervals"]
-    assert_equal stamp(first - 30 * DAY), coverage["required_from"]
+    assert_equal JAN_2025, @adapters.calls.last["retain_from"]
+    assert_equal JAN_2025, @store.read["sources"]["github"]["cache_from"]
+    assert_equal [[JAN_2025, stamp]], coverage["intervals"]
+    assert_equal JAN_2025, coverage["required_from"]
   end
 
   def test_partial_failure_preserves_app_success_and_retries_sources_independently
@@ -278,22 +293,26 @@ class ArcanaCollectTest < Minitest::Test
   def test_shared_source_fetches_once_but_keeps_independent_app_baselines
     @data["watch"]["relationships"] << relationship("beta-github", "beta", "github")
     first = @now
-    run_check
+    custom = stamp(first - 30 * DAY)
+    run_check(since: custom)
     @now += 10 * DAY
     @adapters.calls.clear
     result = run_check(apps: %w[beta alpha alpha])
     assert_equal "success", result["status"]
     assert_equal 1, @adapters.calls.length
     state = @store.read
-    assert_equal stamp(first - 30 * DAY), coverage(state)["required_from"]
-    assert_equal stamp(@now - 30 * DAY), coverage(state, "beta-github")["required_from"]
-    assert_equal stamp(@now - 30 * DAY), result["sources"]["github"]["from"]
+    assert_equal custom, coverage(state)["required_from"]
+    assert_equal JAN_2025, coverage(state, "beta-github")["required_from"]
+    assert_equal [[custom, stamp]], coverage(state)["intervals"]
+    assert_equal [[JAN_2025, stamp]], coverage(state, "beta-github")["intervals"]
+    assert_equal JAN_2025, result["sources"]["github"]["from"]
+    assert_equal JAN_2025, @adapters.calls.last["retain_from"]
     assert_equal %w[alpha beta], state["apps"].keys.sort
   end
 
   def test_earlier_backfill_extends_coverage_and_later_gap_is_rejected_without_writes
     first = @now
-    run_check
+    run_check(since: stamp(first - 30 * DAY))
     @now += 5 * DAY
     lower = stamp(first - 60 * DAY)
     assert_equal "success", run_check(since: lower)["status"]
@@ -307,9 +326,133 @@ class ArcanaCollectTest < Minitest::Test
     assert_equal calls, @adapters.calls.length
   end
 
+  def test_shared_apps_get_the_same_default_even_when_initialized_on_different_days
+    @data["watch"]["relationships"] << relationship("beta-github", "beta", "github")
+    run_check
+    @now += 10 * DAY
+    @adapters.calls.clear
+    result = run_check(apps: %w[alpha beta])
+    assert_equal "success", result["status"]
+    assert_equal 1, @adapters.calls.length
+    assert_equal JAN_2025, result["sources"]["github"]["from"]
+    assert_equal JAN_2025, @adapters.calls.last["retain_from"]
+    state = @store.read
+    %w[alpha-github beta-github].each do |id|
+      assert_equal({ "required_from" => JAN_2025, "intervals" => [[JAN_2025, stamp]] }, coverage(state, id))
+    end
+  end
+
+  def test_explicit_initial_dates_before_and_after_default_persist_on_normal_checks
+    @data["watch"]["relationships"] << relationship("beta-github", "beta", "github")
+    earlier = stamp(Time.utc(2024, 7, 1))
+    later = stamp(Time.utc(2026, 1, 1))
+    assert_equal earlier, run_check(since: earlier)["sources"]["github"]["from"]
+    assert_equal later, run_check(apps: ["beta"], since: later)["sources"]["github"]["from"]
+    first = @now
+    @now += 5 * DAY
+    @adapters.calls.clear
+    result = run_check(apps: %w[alpha beta])
+    assert_equal "success", result["status"]
+    assert_equal 1, @adapters.calls.length
+    assert_equal stamp(first - 2 * DAY), result["sources"]["github"]["from"]
+    assert_equal earlier, @adapters.calls.last["retain_from"]
+    state = @store.read
+    assert_equal({ "required_from" => earlier, "intervals" => [[earlier, stamp]] }, coverage(state))
+    assert_equal({ "required_from" => later, "intervals" => [[later, stamp]] }, coverage(state, "beta-github"))
+  end
+
+  def test_legacy_baseline_only_widens_explicitly_and_preserves_facts_archives_and_other_scopes
+    add_rex
+    @data["watch"]["relationships"] << relationship("beta-github", "beta", "github")
+    first = @now
+    legacy = stamp(first - 30 * DAY)
+    original = entry
+    old = entry("2", "published_at" => JAN_2025, "updated_at" => JAN_2025)
+    @adapters.entries["github"] = [original, old]
+    initial = run_check(apps: %w[alpha beta], since: legacy)
+    assert_equal "success", initial["status"]
+    assert_equal ["github:1"], @store.read["observations"].keys
+    archives = initial.fetch("archive").fetch("files").to_h { |file| [file.fetch("path"), File.binread(file.fetch("path"))] }
+    refute_empty archives
+    seeded = @store.read
+    @data["watch"]["relationships"].find { |item| item["id"] == "alpha-rex" }["enabled"] = false
+    @adapters.entries["github"] = [original.merge("body" => "Corrected legacy notes"), old]
+    @now += 5 * DAY
+    polled = run_check
+    assert_equal "success", polled["status"]
+    assert_equal stamp(first - 2 * DAY), polled["sources"]["github"]["from"]
+    assert_equal legacy, @adapters.calls.last["retain_from"]
+    before = @store.read
+    assert_equal legacy, coverage(before)["required_from"]
+    assert_equal ["github:1"], before["observations"].keys
+    assert_equal 2, before["observations"]["github:1"]["revisions"].length
+    old_success = before["sources"]["github"]["successful_at"]
+    @now += DAY
+    backfilled = run_check(since: JAN_2025)
+    assert_equal "success", backfilled["status"]
+    assert_equal JAN_2025, backfilled["sources"]["github"]["from"]
+    assert_equal JAN_2025, @adapters.calls.last["retain_from"]
+    widened = @store.read
+    assert_equal %w[github:1 github:2], widened["observations"].keys.sort
+    %w[id first_collected_at current_revision revisions].each do |key|
+      assert_equal before["observations"]["github:1"][key], widened["observations"]["github:1"][key]
+    end
+    assert_equal({ "required_from" => JAN_2025, "intervals" => [[JAN_2025, stamp]] }, coverage(widened))
+    assert_equal [[JAN_2025, stamp]], widened["sources"]["github"]["intervals"]
+    assert_operator widened["sources"]["github"]["successful_at"], :>, old_success
+    assert_equal before["apps"]["alpha"]["successful_generation"], widened["apps"]["alpha"]["successful_generation"]
+    assert_equal stamp, widened["apps"]["alpha"]["successful_at"]
+    backfill_time = @now
+    @now += 5 * DAY
+    resumed = run_check
+    assert_equal "success", resumed["status"]
+    assert_equal stamp(backfill_time - 2 * DAY), resumed["sources"]["github"]["from"]
+    assert_equal JAN_2025, @adapters.calls.last["retain_from"]
+    final = @store.read
+    assert_equal JAN_2025, coverage(final)["required_from"]
+    assert_equal JAN_2025, final["sources"]["github"]["cache_from"]
+    assert_equal seeded["apps"]["beta"], final["apps"]["beta"]
+    %w[beta-github alpha-rex].each do |id|
+      assert_equal seeded["relationships"][id], final["relationships"][id]
+    end
+    assert_equal seeded["sources"]["rex"], final["sources"]["rex"]
+    archives.each { |path, text| assert_equal text, File.binread(path) }
+  end
+
+  def test_failed_explicit_january_backfill_of_legacy_state_retries_january_without_losing_success
+    first = @now
+    legacy = stamp(first - 30 * DAY)
+    @adapters.entries["github"] = [entry]
+    run_check(since: legacy)
+    before = @store.read
+    @now += 5 * DAY
+    @adapters.failures["github"] = "source deadline exceeded"
+    failed = run_check(since: JAN_2025)
+    assert_equal "failed", failed["status"]
+    assert_equal JAN_2025, failed["sources"]["github"]["from"]
+    assert_equal JAN_2025, @adapters.calls.last["retain_from"]
+    state = @store.read
+    assert_equal JAN_2025, coverage(state)["required_from"]
+    assert_equal coverage(before)["intervals"], coverage(state)["intervals"]
+    assert_equal before["observations"], state["observations"]
+    %w[successful_at intervals cache_from pages].each do |key|
+      assert_equal before["sources"]["github"][key], state["sources"]["github"][key]
+    end
+    %w[successful_at successful_generation].each do |key|
+      assert_equal before["apps"]["alpha"][key], state["apps"]["alpha"][key]
+    end
+    @adapters.failures.clear
+    @now += DAY
+    retried = run_check
+    assert_equal "success", retried["status"]
+    assert_equal JAN_2025, retried["sources"]["github"]["from"]
+    assert_equal JAN_2025, @adapters.calls.last["retain_from"]
+    assert_equal({ "required_from" => JAN_2025, "intervals" => [[JAN_2025, stamp]] }, coverage)
+  end
+
   def test_failed_earlier_backfill_normal_retry_resumes_required_lower_bound_not_high_water
     first = @now
-    run_check
+    run_check(since: stamp(first - 30 * DAY))
     old_intervals = coverage["intervals"]
     @now += 5 * DAY
     lower = stamp(first - 90 * DAY)
@@ -331,7 +474,7 @@ class ArcanaCollectTest < Minitest::Test
 
   def test_channel_and_platform_changes_create_generations_without_reusing_checkpoints
     add_rex
-    run_check
+    run_check(since: stamp(@now - 30 * DAY))
     previous = @store.read
     old_github = previous["relationships"]["alpha-github"]["active_generation"]
     old_rex = previous["relationships"]["alpha-rex"]["active_generation"]
@@ -345,8 +488,10 @@ class ArcanaCollectTest < Minitest::Test
     refute_equal old_rex, state["relationships"]["alpha-rex"]["active_generation"]
     assert_equal previous["relationships"]["alpha-github"]["coverage"][old_github], state["relationships"]["alpha-github"]["coverage"][old_github]
     assert_equal previous["relationships"]["alpha-rex"]["coverage"][old_rex], state["relationships"]["alpha-rex"]["coverage"][old_rex]
-    assert_equal stamp(@now - 30 * DAY), result["sources"]["github"]["from"]
-    assert_equal stamp(@now - 30 * DAY), coverage(state, "alpha-rex")["required_from"]
+    assert_equal JAN_2025, result["sources"]["github"]["from"]
+    assert_equal JAN_2025, coverage(state)["required_from"]
+    assert_equal [[JAN_2025, stamp]], coverage(state)["intervals"]
+    assert_equal JAN_2025, coverage(state, "alpha-rex")["required_from"]
     assert_equal [], coverage(state, "alpha-rex")["intervals"]
     assert_equal "partial", result["status"]
     refute_equal state["apps"]["alpha"]["generation"], state["apps"]["alpha"]["successful_generation"]
@@ -445,7 +590,7 @@ class ArcanaCollectTest < Minitest::Test
     state = @store.read
     assert_equal ["github:1"], state["observations"].keys
     assert_includes state["sources"]["github"]["notes"], ArcanaCollect::Adapters::UNDATED_NOTE
-    assert_equal stamp(@now - 30 * DAY), coverage(state)["required_from"]
+    assert_equal JAN_2025, coverage(state)["required_from"]
   end
 
   def test_channel_and_platform_filters_exclude_nonmatching_new_entries
@@ -679,12 +824,13 @@ class ArcanaCollectTest < Minitest::Test
     @home = File.join(@tmp, "home")
     @bin = File.join(@tmp, "bin")
     @cwd = File.join(@tmp, "cwd")
-    [@home, @bin, @cwd].each { |path| FileUtils.mkdir_p(path) }
+    @notes = File.join(@tmp, "notes")
+    [@home, @bin, @cwd, @notes].each { |path| FileUtils.mkdir_p(path, mode: 0o700) }
     @manifest = File.join(@tmp, "tools.yaml")
     @guard = File.join(@tmp, "guard.rb")
     @trap_log = File.join(@tmp, "forbidden.log")
     @env = {
-      "HOME" => @home, "PATH" => @bin, "TMPDIR" => @tmp,
+      "HOME" => @home, "PATH" => @bin, "TMPDIR" => @tmp, "NOTES_DIR" => @notes,
       "XDG_STATE_HOME" => File.join(@tmp, "cli-state"), "XDG_CACHE_HOME" => File.join(@tmp, "cache"),
       "XDG_CONFIG_HOME" => File.join(@tmp, "config"), "XDG_DATA_HOME" => File.join(@tmp, "data"),
       "ARCANA_BIN_DIR" => File.join(@tmp, "launchers"), "ARCANA_TOOLS_YAML" => @manifest,
@@ -793,7 +939,7 @@ class ArcanaCollectTest < Minitest::Test
     share = File.join(prefix, "share", "arcana")
     FileUtils.mkdir_p([bin, share])
     FileUtils.cp(File.join(SCRIPTS, "arcana"), File.join(bin, "arcana"))
-    %w[arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-watch.rb arcana-archive.rb].each do |name|
+    %w[arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-watch.rb arcana-archive-destination.rb arcana-archive.rb].each do |name|
       FileUtils.cp(File.join(SCRIPTS, name), File.join(share, name))
     end
     File.write(File.join(share, "tools.yaml"), YAML.dump(@data))
@@ -812,10 +958,20 @@ class ArcanaCollectTest < Minitest::Test
     assert_equal "disabled", JSON.parse(out)["apps"]["alpha"]["status"]
     out, = assert_cli_exit(0, cli("check", "--all", "--since", "2026-01-01", "--format=json"))
     assert_equal "disabled", JSON.parse(out)["status"]
-    %w[kitsune djinn].each do |app|
-      assert_cli_exit(0, cli("check", app, env: { "ARCANA_TOOLS_YAML" => nil }))
+    checkout = File.join(@tmp, "checkout")
+    scripts = File.join(checkout, "scripts")
+    FileUtils.mkdir_p(scripts, mode: 0o700)
+    %w[arcana arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-watch.rb arcana-archive-destination.rb arcana-archive.rb].each do |name|
+      FileUtils.cp(File.join(SCRIPTS, name), File.join(scripts, name))
     end
-    assert_cli_exit(0, cli("check", "--all", env: { "ARCANA_TOOLS_YAML" => nil }))
+    data = YAML.safe_load(File.read(File.join(ROOT, "tools.yaml")))
+    data.fetch("watch").fetch("relationships").each { |item| item["enabled"] = false }
+    File.write(File.join(checkout, "tools.yaml"), YAML.dump(data))
+    script = File.join(scripts, "arcana")
+    %w[kitsune djinn].each do |app|
+      assert_cli_exit(0, cli("check", app, script: script, env: { "ARCANA_TOOLS_YAML" => nil }))
+    end
+    assert_cli_exit(0, cli("check", "--all", script: script, env: { "ARCANA_TOOLS_YAML" => nil }))
     refute File.exist?(File.join(@env["XDG_STATE_HOME"], "arcana", "updates"))
     assert_equal '{"selection":"must remain untouched"}', File.read(selection)
   end

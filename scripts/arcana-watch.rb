@@ -37,6 +37,30 @@ module ArcanaWatch
     value
   end
 
+  def self.archive_directory!(value)
+    message = "archive_directory must be a normalized absolute path, ~/ path or ${NOTES_DIR}/ path"
+    unless value.is_a?(String) && value.valid_encoding? &&
+           (value.encoding == Encoding::UTF_8 || value.ascii_only?) &&
+           !value.strip.empty? && value.length <= 4096 && !value.match?(/[\p{Cc}\p{Cf}]/)
+      raise Error, message
+    end
+    # Synthetic roots validate portable spellings without consulting HOME or ENV.
+    lexical = if value == "~"
+                "/arcana-home"
+              elsif value.start_with?("~/")
+                "/arcana-home/" + value[2..-1]
+              elsif value.start_with?('${NOTES_DIR}/')
+                "/arcana-notes/" + value['${NOTES_DIR}/'.length..-1]
+              else
+                value
+              end
+    unless lexical.start_with?("/") && !lexical.match?(/[$`]/) &&
+           (lexical == "/" || lexical.split("/", -1).drop(1).none? { |part| ["", ".", ".."].include?(part) })
+      raise Error, message
+    end
+    value
+  end
+
   def self.list!(value, label)
     raise Error, "#{label} must be a list" unless value.is_a?(Array)
     value
@@ -136,7 +160,8 @@ module ArcanaWatch
     apps = app_ids(data)
     return Registry.new([], [], apps: apps) unless data.key?("watch")
 
-    watch = object!(data["watch"], %w[version projects relationships], [], "watch")
+    watch = object!(data["watch"], %w[version projects relationships], %w[archive_directory], "watch")
+    archive_directory = archive_directory!(watch["archive_directory"]) if watch.key?("archive_directory")
     unless watch["version"].is_a?(Integer) && watch["version"] == 1
       raise Error, "unsupported watch.version; expected integer 1"
     end
@@ -164,7 +189,7 @@ module ArcanaWatch
     end
     referenced = relationships.values.map { |item| item["source"] }
     raise Error, "watch.projects contains an unreferenced project" unless (projects.keys - referenced).empty?
-    Registry.new(projects.values, relationships.values, apps: apps)
+    Registry.new(projects.values, relationships.values, apps: apps, archive_directory: archive_directory)
   end
 
   def self.validate_yaml_keys!(node)
@@ -200,13 +225,17 @@ module ArcanaWatch
   end
 
   class Registry
-    attr_reader :projects, :relationships, :app_ids
+    attr_reader :projects, :relationships, :app_ids, :archive_directory
 
-    def initialize(projects, relationships, apps: [])
+    def initialize(projects, relationships, apps: [], archive_directory: nil)
       # Own a detached snapshot: never freeze or mutate the caller's manifest.
       @document = JSON.parse(JSON.generate("version" => 1, "projects" => projects.sort_by { |item| item["id"] },
                                          "relationships" => relationships.sort_by { |item| item["id"] }))
+      unless archive_directory.nil?
+        @document["archive_directory"] = ArcanaWatch.archive_directory!(archive_directory).dup
+      end
       freeze_tree(@document)
+      @archive_directory = @document["archive_directory"]
       @projects = @document["projects"].each_with_object({}) { |item, result| result[item["id"]] = item }.freeze
       @relationships = @document["relationships"].each_with_object({}) { |item, result| result[item["id"]] = item }.freeze
       @app_ids = apps.map(&:dup).sort

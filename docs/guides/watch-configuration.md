@@ -38,19 +38,42 @@ the command path.
 ## Edit the existing manifest
 
 Add `watch` alongside `formulae`, `casks` and `optional` in `tools.yaml`; do not
-replace or copy those app records. The checked-in examples already cover:
+replace or copy those app records. The current collectable source map is:
 
-- `kitsune-herdr`: Kitsune's user-described upstream, `herdrdev/herdr`.
-- `kitsune-rex`: Rex as a peer, not an ancestor.
-- `djinn-opencode`: OpenCode as an upstream of the embedded UI.
+| App | Upstream/import sources | Peer/inspiration sources |
+| --- | --- | --- |
+| Kitsune | Herdr | Rex, Orca, cmux |
+| Djinn | OpenCode, for its embedded UI | Rex, Orca, cmux |
+| Coven | None established | Rex, Orca, cmux |
+| Yggdrasil | None established | Lazygit (planned incorporation), Orca (setup/worktree research) |
+| Wyrm | Superfile (README-declared fork) | None established |
 
-All three examples retain **`enabled: false`**, even where source location is
-verified. `doctor --watch` never fetches, even for enabled relationships. A separate
-`check` can fetch only selected enabled sources; with these unchanged examples it
-is a disabled no-op with no network or files. Activation is a future explicit
-user-reviewed edit of the existing enabled flag, after reviewing the
+All 14 relationships above are enabled at the user's request. They reference
+seven external projects; each source is fetched once per check, even when it
+informs several apps. A peer edge is not code ancestry or a feature-gap claim.
+The Orca/cmux and Rex mappings reuse existing authored ecosystem assessments;
+they do not restore Kitsune's retired agent-management responsibilities.
+Inspect `doctor --watch` for current flags.
+It never fetches, even for enabled relationships. A separate `check` fetches only
+selected enabled sources. Archive destination configuration does not toggle flags.
+Any further activation is a separate explicit user-reviewed edit after reviewing the
 [collection scope and limits](../architecture/project-collection.md). Source-format
 qualification does not establish runtime acceptance or authorize activation.
+
+### Known inspiration not yet collectable
+
+| App | Source | Why it is not enabled in the collector |
+| --- | --- | --- |
+| Numen | Codex app's pet feature | A documented inspiration, but the current adapters do not cover that app's changelog. The Codex CLI repository is not a substitute for the native app. |
+| Wisp | Raycast | A README comparison/inspiration; its app changelog is not handled by the current GitHub-release/Rex-specific adapters. |
+| Wisp | Tuna | The README names it but does not identify an exact repository/product URL; do not guess a same-name project. |
+
+These are explicit coverage gaps, not silently substituted repositories or broken
+active sources. No adapter expansion is implied by this configuration change.
+MindWeaver/its native shell, Waystone and Arcana have no additional documented
+external upstream/peer source established in this pass. Internal integrations and
+optional dependencies such as Neovim, Kitty and AeroSpace are not ancestry.
+`interests` remains passive external-comparison context, not a keyword filter.
 
 A minimal standalone watch section looks like this (merge it with your actual
 package manifest, or edit the existing entries rather than duplicating them):
@@ -58,6 +81,7 @@ package manifest, or edit the existing entries rather than duplicating them):
 ```yaml
 watch:
   version: 1
+  archive_directory: '${NOTES_DIR}/Projects/software-projects/jamal-arcana/planning/changelogs'
   projects:
     - id: rex
       adapter: rex-changelog
@@ -85,6 +109,17 @@ Use `upstream` for maintenance lineage and `peer` for inspiration/comparison.
 `interests` are review context, not automatic relevance or collection filters.
 `channels` defaults to both stable and prerelease; `platforms: []` means all Rex
 platforms. Nonempty platform filters are currently defined only for Rex metadata.
+This standalone example's `enabled: false` is illustrative, not an instruction to
+replace the user's existing flags. The optional `archive_directory` places
+Markdown alongside Darkness project tickets; `NOTES_DIR` is the user's existing
+private notes root, not a hardcoded home. Doctor checks this raw path lexically
+only, without expanding variables or checking the destination filesystem. Active
+checks/export resolve `ARCANA_CHANGELOG_DIR` first, then this setting, then the
+old local default only when neither is configured. Missing/invalid configured
+notes roots fail rather than creating a vault or falling back. Disabled checks
+do not resolve the destination. See [archive configuration and Git reading](changelog-archives.md#portable-configuration-and-git-reading)
+for overrides, runtime ignores and portable reading without Arcana/refetch.
+
 The [schema contract](../architecture/watch-configuration.md) lists exact fields,
 defaults and source identity rules.
 

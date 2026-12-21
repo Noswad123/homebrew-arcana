@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require "tempfile"
 require_relative "arcana-collect-state"
+require_relative "arcana-archive-destination"
 
 module ArcanaArchive
   class Error < StandardError; end
@@ -19,7 +20,8 @@ module ArcanaArchive
     def initialize(registry:, store:, max_file_bytes: MAX_FILE_BYTES,
                    max_total_bytes: MAX_TOTAL_BYTES, max_files: MAX_FILES)
       @registry, @store = registry, store
-      @root = File.join(File.dirname(store.path), "changelogs")
+      destination = Destination.resolve(registry: registry, store: store)
+      @root, @configured = destination.values_at("root", "configured")
       @max_file_bytes, @max_total_bytes, @max_files = max_file_bytes, max_total_bytes, max_files
       [[max_file_bytes, MAX_FILE_BYTES], [max_total_bytes, MAX_TOTAL_BYTES], [max_files, MAX_FILES]].each do |value, ceiling|
         unless value.is_a?(Integer) && value.positive? && value <= ceiling
@@ -49,20 +51,22 @@ module ArcanaArchive
         raise Error, "duplicate archive destinations; existing files preserved"
       end
 
-      planned.each do |item|
-        safe_directories!(File.dirname(item[:path]))
-        item[:previous] = existing_content(item[:path], folder: item[:folder], day: item[:date], facts: item[:facts])
+      preflight!(planned)
+      # A configured destination can be shared by different local state roots.
+      # Their Store locks differ, so serialize replacements at the destination too.
+      with_destination_lock do
+        preflight!(planned)
+        files = planned.map do |item|
+          status = if item[:previous] == item[:text].b
+                     "unchanged"
+                   else
+                     replace_file(item)
+                     "written"
+                   end
+          { "app" => item[:app], "date" => item[:date], "path" => item[:path], "status" => status }
+        end
+        result(files)
       end
-      files = planned.map do |item|
-        status = if item[:previous] == item[:text].b
-                   "unchanged"
-                 else
-                   replace_file(item)
-                   "written"
-                 end
-        { "app" => item[:app], "date" => item[:date], "path" => item[:path], "status" => status }
-      end
-      result(files)
     rescue ArcanaCollect::Error, SystemCallError, IOError
       raise Error, "cannot write changelogs; canonical collection data is preserved; retry export"
     end
@@ -204,11 +208,69 @@ module ArcanaArchive
       ArcanaCollect::Store.safe_directories!(directory)
     end
 
+    def preflight!(planned)
+      planned.each do |item|
+        safe_directories!(File.dirname(item[:path]))
+        item[:previous] = existing_content(item[:path], folder: item[:folder], day: item[:date], facts: item[:facts])
+      end
+    end
+
+    def ensure_directory!(directory)
+      safe_directories!(directory)
+      missing, ancestor = [], directory
+      until File.exist?(ancestor)
+        missing << ancestor
+        ancestor = File.dirname(ancestor)
+      end
+      missing.reverse_each do |path|
+        begin
+          Dir.mkdir(path, 0o700)
+        rescue Errno::EEXIST
+          # Another legitimate first-use writer can initialize the destination
+          # before its lock exists. Validate what won; never blindly accept it.
+        end
+        safe_directories!(path)
+      end
+      safe_directories!(directory)
+    end
+
+    def with_destination_lock
+      ensure_directory!(@root)
+      path = File.join(@root, ".arcana-export.lock")
+      if File.exist?(path) || File.symlink?(path)
+        stat = File.lstat(path)
+        unless stat.file? && stat.uid == Process.uid && (stat.mode & 0o077).zero? && stat.nlink == 1
+          raise Error, "archive lock must be a private user-owned regular non-symlink file"
+        end
+      end
+      flags = File::RDWR | File::CREAT | (defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0)
+      File.open(path, flags, 0o600) do |lock|
+        stat = lock.stat
+        unless stat.file? && stat.uid == Process.uid && (stat.mode & 0o077).zero? && stat.nlink == 1
+          raise Error, "archive lock must be a private user-owned regular file"
+        end
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+        until lock.flock(File::LOCK_EX | File::LOCK_NB)
+          raise Error, "archive destination writer busy; retry later" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          sleep 0.05
+        end
+        begin
+          yield
+        ensure
+          lock.flock(File::LOCK_UN)
+        end
+      end
+    end
+
     def existing_content(path, folder:, day:, facts:)
       return nil unless File.exist?(path) || File.symlink?(path)
       stat = File.lstat(path)
-      unless stat.file? && stat.uid == Process.uid && (stat.mode & 0o077).zero? && stat.nlink == 1
-        raise Error, "changelog must be a private user-owned regular non-symlink file"
+      # Git checkouts commonly restore Markdown as 0644. An explicitly configured
+      # destination permits read bits, never group/other writes. Local defaults
+      # retain the stricter private-file requirement.
+      forbidden = @configured ? 0o022 : 0o077
+      unless stat.file? && stat.uid == Process.uid && (stat.mode & forbidden).zero? && stat.nlink == 1
+        raise Error, "changelog must be a safely owned regular non-symlink file"
       end
       raise Error, "existing changelog exceeds file size limit" if stat.size > @max_file_bytes
       flags = File::RDONLY | File::NONBLOCK | (defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0)
@@ -246,18 +308,7 @@ module ArcanaArchive
 
     def replace_file(item)
       directory = File.dirname(item[:path])
-      safe_directories!(directory)
-      missing = []
-      ancestor = directory
-      until File.exist?(ancestor)
-        missing << ancestor
-        ancestor = File.dirname(ancestor)
-      end
-      missing.reverse_each do |path|
-        Dir.mkdir(path, 0o700)
-        safe_directories!(path)
-      end
-      safe_directories!(directory)
+      ensure_directory!(directory)
       unless existing_content(item[:path], folder: item[:folder], day: item[:date], facts: item[:facts]) == item[:previous]
         raise Error, "changelog changed after preflight; retry export"
       end

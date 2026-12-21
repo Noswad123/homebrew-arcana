@@ -6,12 +6,12 @@ require_relative "arcana-archive"
 
 module ArcanaCollect
   class Collector
-    BASELINE = 30 * 86_400
+    DEFAULT_SINCE = "2025-01-01T00:00:00.000000Z".freeze
     OVERLAP = 48 * 3600
 
     def initialize(registry:, store:, adapters: Adapters.new, clock: -> { Time.now }, archiver: nil)
       @registry, @store, @adapters, @clock = registry, store, adapters, clock
-      @archiver = archiver || ArcanaArchive::Exporter.new(registry: registry, store: store)
+      @archiver = archiver
     end
 
     def check(apps:, since: nil)
@@ -21,6 +21,12 @@ module ArcanaCollect
       grouped = relationships.group_by { |item| item["source"] }
       raise UsageError, "check at most 20 sources per invocation" if grouped.length > 20
       return { "version" => 1, "status" => "disabled", "apps" => requested.each_with_object({}) { |id, result| result[id] = { "status" => "disabled" } }, "sources" => {} } if grouped.empty?
+
+      begin
+        archiver = @archiver || ArcanaArchive::Exporter.new(registry: @registry, store: @store)
+      rescue ArcanaArchive::UsageError
+        raise UsageError, "invalid archive destination; configure NOTES_DIR or ARCANA_CHANGELOG_DIR before collecting"
+      end
 
       @store.locked do |state|
         start_time = @clock.call
@@ -39,7 +45,7 @@ module ArcanaCollect
         # identity cannot mutate last-attempt dates or partially adopt configuration.
         state = Store.copy(state)
         state["origins"].merge!(@registry.source_origins)
-        plans = prepare!(state, relationships, since, started, start_time)
+        plans = prepare!(state, relationships, since, started)
         active_apps = relationships.map { |item| item["app"] }.uniq.sort
         active_apps.each do |app|
           members = relationships.select { |item| item["app"] == app }.map { |item| [item["id"], @registry.coverage_generation(item["id"])] }.sort
@@ -113,7 +119,7 @@ module ArcanaCollect
         statuses = app_results.values.map { |item| item["status"] } - ["disabled"]
         status = statuses.all? { |item| item == "success" } ? "success" : (statuses.all? { |item| item == "failed" } ? "failed" : "partial")
         begin
-          archive = @archiver.write_snapshot(state, apps: requested)
+          archive = archiver.write_snapshot(state, apps: requested)
         rescue ArcanaArchive::Error
           archive = { "status" => "failed", "error" => "changelog archive failed; collected data is preserved; retry arcana export" }
         end
@@ -158,7 +164,7 @@ module ArcanaCollect
       raise StateError, "clock moved backward; collection state preserved" if dates.any? { |value| value > started }
     end
 
-    def prepare!(state, relationships, since, started, time)
+    def prepare!(state, relationships, since, started)
       relationships.each_with_object({}) do |item, plans|
         id = item["id"]
         saved = state["relationships"][id] ||= { "app" => item["app"], "source" => item["source"], "active_generation" => @registry.coverage_generation(id), "coverage" => {} }
@@ -167,7 +173,7 @@ module ArcanaCollect
         end
         generation = @registry.coverage_generation(id)
         saved["active_generation"] = generation
-        coverage = saved["coverage"][generation] ||= { "required_from" => since || ArcanaCollect.stamp(time - BASELINE), "intervals" => [] }
+        coverage = saved["coverage"][generation] ||= { "required_from" => since || DEFAULT_SINCE, "intervals" => [] }
         # Use the end of contiguous coverage from the required lower bound, not
         # merely the newest high-water mark. Failed earlier backfills must retry.
         boundary = coverage["required_from"]
@@ -223,6 +229,7 @@ module ArcanaCollect
   def self.help
     "Usage: arcana check <app>... | --all [--since YYYY-MM-DD|RFC3339] [--format text|json]\n" \
       "Collect enabled sources and write dated per-app changelog archives; package operations are unchanged.\n" \
+      "Initial default: 2025-01-01 UTC. Existing saved ranges persist; --since explicitly overrides/backfills.\n" \
       "Options: --all --since DATE --format text|json -h --help\n"
   end
 

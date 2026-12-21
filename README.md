@@ -107,17 +107,26 @@ each `arcana update`, not a guarantee that a build is needed every time.
 The current checkout supports read-only upstream/peer metadata validation via
 `./scripts/arcana doctor --watch` and bounded collection/last-run tracking via
 `./scripts/arcana check`. See [watch configuration](docs/guides/watch-configuration.md)
-and [project checks](docs/guides/project-checks.md). Active checks automatically
-stash dated local Markdown [changelog archives](docs/guides/changelog-archives.md)
+and [project checks](docs/guides/project-checks.md). New collection scopes default
+to January 1, 2025 UTC unless `--since` overrides it; existing saved ranges require
+an explicit earlier backfill. Active checks automatically
+stash dated Markdown [changelog archives](docs/guides/changelog-archives.md)
 after committing collection facts/checkpoints; `./scripts/arcana export` regenerates
 them offline from stored facts. Arcana does not analyze changes, infer feature
 gaps, track review/opportunities, or create tickets; an external user/agent owns that work.
-All three initial relationships remain disabled pending explicit user-reviewed
-activation; disabled checks create no files and contact no network. Check JSON
+The enabled [source coverage map](docs/guides/watch-configuration.md#edit-the-existing-manifest)
+includes upstreams/imports and documented cross-app inspiration. Inspect `doctor --watch` before collection: only
+selected enabled sources fetch, and this destination change does not toggle flags.
+Archives target `${NOTES_DIR}/Projects/software-projects/jamal-arcana/planning/changelogs`
+among the Darkness project tickets. Manually Git-tracked Markdown can be cloned or
+pulled and read on another dev machine without Arcana, export or refetch; Git does
+not transfer collection checkpoints. Use one collecting host and pause it before
+Git replaces archive files. Disabled checks create no files or network traffic. Check JSON
 and export JSON are status/path/count summaries, not raw changelog packets. Installed
 use requires explicit publication and refresh; checkout edits do not update an
-already-installed manager. Archive and full offline regression tests passed;
-canonical tickets record verification and acceptance. No scheduler is
+already-installed manager. Offline regressions passed, and existing collected facts
+were exported to the notes repository without refetching; canonical tickets record
+verification and acceptance. No scheduler is
 configured. Installed macOS/Homebrew runtime verification is not claimed.
 
 Or install tools individually (initial installs, after the HEAD formulae are

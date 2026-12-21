@@ -6,6 +6,6 @@ versions can lag local changes.
 - [Watch configuration](watch-configuration.md) — define upstream/peer metadata
   and validate it without installing tools or checking remote projects.
 - [Project checks](project-checks.md) — bounded collection, local last-run state,
-  disabled defaults and explicit activation/publication boundaries.
+  enabled-only fetches and explicit activation/publication boundaries.
 - [Changelog archives](changelog-archives.md) — automatic dated Markdown stashing,
-  offline regeneration and archive-failure recovery.
+  portable notes configuration, manual Git reading, offline regeneration and recovery.

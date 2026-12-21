@@ -11,8 +11,10 @@ layer. Cron may be considered later; no scheduler is configured now.
 
 Canonical delivery records remain ARC-0063 through ARC-0069 in Darkness. This
 page records scope and unresolved boundaries, not ticket status or acceptance.
-Archive and full offline regression tests passed; canonical tickets record
-verification and acceptance. Checkout implementation is not publication,
+Shared-destination offline regressions passed, and existing collected facts were
+exported into the notes repository without fetching or changing canonical state.
+Canonical tickets own detailed proof, not a duplicate test ledger here.
+Checkout implementation is not publication,
 installed-command acceptance or macOS/Homebrew runtime qualification.
 
 ## API / Interfaces
@@ -21,13 +23,14 @@ The canonical contracts, rather than a second proposal/specification, are:
 
 - [Watch guide](../guides/watch-configuration.md) and
   [watch architecture](../architecture/watch-configuration.md) — existing app IDs,
-  source/relationship identity, strict configuration and disabled activation gate.
+  source/relationship identity, strict configuration and explicit enablement boundaries.
 - [Check guide](../guides/project-checks.md) and
   [collection architecture](../architecture/project-collection.md) — bounded
   incremental collection, local attempts/successful intervals and source limits.
 - [Archive guide](../guides/changelog-archives.md) and
   [archive architecture](../architecture/changelog-archives.md) — automatic dated
-  Markdown after committed collection, offline export and managed-file recovery.
+  Markdown after committed collection, portable notes destination, Git reading,
+  offline export and managed-file recovery.
 
 Extend the existing CLI in `homebrew-arcana`, not a new executable repository or
 service. The ecosystem `arcana` repository retains lore/shared documentation.
@@ -42,7 +45,20 @@ Markdown from retained facts without fetching. Check/export JSON is summary
 status/path/count information, not a raw changelog packet. Canonical collection
 state stays JSON; archives contain source facts only, never inferred app gaps.
 
-ARC-0066's 30-day initial baseline, 48-hour overlap, successful coverage through
+The user now wants Markdown among Darkness project tickets, Git-controlled for
+reading on other dev machines without refetch. The manifest sets
+`watch.archive_directory: '${NOTES_DIR}/Projects/software-projects/jamal-arcana/planning/changelogs'`;
+`NOTES_DIR` is each user's existing private notes data root. An explicit
+`ARCANA_CHANGELOG_DIR` wins; without either setting the generic old local default
+remains. Invalid configured notes bases fail without fallback/new vault. Destination
+changes preserve coverage generations, origins and source enablement. The
+[archive guide](../guides/changelog-archives.md#portable-configuration-and-git-reading)
+owns the configuration, override and runtime-ignore examples.
+
+The user selected January 1, 2025 UTC as the initial default for all sources;
+this supersedes the original rolling 30-day proposal, without claiming fork-date
+knowledge. Existing saved ranges persist until explicitly backfilled with
+`--since 2025-01-01`. The 48-hour overlap, successful coverage through
 run start (not failed-attempt/completion time), stable edited revisions and original
 bounded GitHub/Rex API/format limits remain unchanged. Those details belong to the
 linked collection contract, not a second editable plan.
@@ -51,15 +67,18 @@ Checking/exporting does not install/update packages, change executable selection
 clone repositories, integrate code, rewrite lore, create tickets, launch apps or
 start agents. Existing package/source commands remain independent. No automatic
 integration, cron config, service, notification account or new sync engine is added.
-No actual user state was touched by the implementation.
+This documentation update performs no user export or vault/state changes.
 
 ## Edge Cases
 
 ### Source identity, qualification and licensing
 
-All three checked-in relationships remain disabled pending separate explicit
-user-reviewed activation: Kitsune/Herdr upstream, Kitsune/Rex peer and Djinn/OpenCode
-UI upstream. See [initial source evidence and limits](../architecture/watch-configuration.md#initial-source-evidence-and-limits)
+The user enabled the verified collectable [source map](../guides/watch-configuration.md#edit-the-existing-manifest),
+including README-declared upstreams/imports and documented cross-app peers.
+Unsupported/ambiguous Codex-app and Raycast/Tuna inspiration is documented there,
+not substituted with unrelated repositories. Inspect `doctor --watch`; destination changes
+do not toggle flags and checks fetch only selected enabled sources. See
+[initial source evidence and limits](../architecture/watch-configuration.md#initial-source-evidence-and-limits)
 for verified locations, the historical Herdr revision, shallow Djinn history and
 the limits of lineage claims. An exact Djinn import baseline and reuse rights
 are not established. Historical Herdr and current Kitsune licensing differ; neither
@@ -82,14 +101,25 @@ not raw HTTP bodies or a separate cache tree. Legacy `decisions`/`opportunities`
 maps remain opaque preservation-only data; removed review schemas/versions are
 not required by future checks/export. No automatic migration or deletion occurs.
 
-The [archive contract](../architecture/changelog-archives.md#edge-cases) owns private
+The [archive contract](../architecture/changelog-archives.md#edge-cases) owns configured/local
 paths, bounded output, edited-file/rollback protection and partial-set recovery.
 Archives are derived but retained source facts, not disposable prune cache. Keep
-state and archives together; do not blindly synchronize credentials or parsed-page
-validator/cache metadata. Source content is untrusted data, never instructions or
+state and archives in backups, but do not put JSON state/checkpoints, credentials or parsed-page
+validator/cache metadata into Git. Source content is untrusted data, never instructions or
 permission to forward private data to agents/services.
 
-**External interface remains unknown:** the user reports cross-machine work in
+**Portable reading is separate from fetch-state handoff.** Manually committed
+Markdown and `.gitignore` can be cloned/pulled then opened without Arcana, export,
+check, new state or network refetch. Arcana performs no Git operations or state
+import/move/sync. Use appropriate Git visibility for private-source content.
+Prefer one collecting host; a new collector with fresh local state fetches its
+initial baseline again. Git does not synchronize checkpoints or support concurrent
+clone writers. The destination lock only coordinates local filesystem writers;
+pause the collector before pull/merge/checkout replaces archive files. Changing
+roots leaves old copies untouched; offline export recreates facts, not manual
+annotations. Back up/review before removing old copies.
+
+**External state-handoff interface remains unknown:** the user reports cross-machine work in
 progress elsewhere, but no locally confirmed owning ticket/interface was identified.
 Hive Sync notes concern notes/todos, not proof of arbitrary Arcana-state replication
 or a writer lease. Obtain that existing work's contract before claiming automated

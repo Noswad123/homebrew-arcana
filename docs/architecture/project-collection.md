@@ -33,15 +33,21 @@ collection `status` is successful. Disabled results omit `archive`.
 ## Data Flow
 
 1. Validate configuration/targets before collection. No enabled selected
-   relationships means a disabled no-op without state access, files or network.
+    relationships means a disabled no-op without state access, files or network.
+   Raw path validation still applies, but disabled checks never resolve the
+   archive destination. Active checks construct the exporter and resolve its
+   destination before locking state/fetching; invalid configured bases fail then.
+   Doctor only validates raw config, not environment or filesystem readiness.
 2. Under the feature lock, capture run start, validate clock chronology and compare
    all configured origins/relationship identities with retained state. A changed
    adapter/location requires a new source ID; a changed relationship app/source
    requires a new relationship ID. Retired records remain available for checks.
 3. Prepare each relationship's coverage generation (`Registry#coverage_generation`)
-   and its own `required_from`. New generations start at explicit `--since` or
-   run start minus 30 days. Channels/platforms affect the generation; enabled flag,
-   type, rationale and interests do not. App generation fingerprints its enabled
+   and its own `required_from`. New generations start at explicit `--since` or at
+   `2025-01-01T00:00:00.000000Z`, inclusive. Existing saved lower bounds are not
+   replaced by the new default; an explicit earlier `--since` extends them.
+   Channels/platforms affect the generation; enabled flag,
+   type, rationale, interests and archive destination do not. App generation fingerprints its enabled
    relationship/generation set.
 4. Find contiguous coverage starting at `required_from`, not the latest interval's
    end. Routine collection starts 48 hours before that contiguous boundary, bounded
@@ -137,8 +143,12 @@ cross-machine work; durable-state integration still needs an explicit contract.
   fail instead of force-chmod repair.
 - `write.lock` beside state uses a local advisory exclusive lock, waiting at most
   five seconds. The lock covers collection, state writes and automatic archives;
-  standalone export rereads under that lock when it has data. It is not a remote writer
-  lease; no synchronization engine or multi-machine concurrency protection is added.
+   standalone export rereads under that lock when it has data. Nonempty archive
+   writes then take `<archive-root>/.arcana-export.lock` and repeat preflight,
+   protecting one destination from local writers with separate Store paths. See
+   [archive locking](changelog-archives.md#bounds-locking-and-failure). Neither
+   lock is a remote/Git lease; pause the collector before Git replaces archives.
+   No synchronization engine or multi-machine concurrency protection is added.
 - Same-directory temporary write, flush/fsync and rename replace one snapshot.
   Observations/revisions, successful coverage and parsed pages commit together;
   attempts may already have committed when later work fails.
@@ -165,8 +175,9 @@ package installs, selections, lore, tickets or review intent.
 ## Example usage
 
 See the [guide's checkout examples](../guides/project-checks.md#example-usage).
-All three checked-in relationships remain disabled; source activation needs
-future explicit user review. Installed use requires publication and explicit
+Inspect `doctor --watch` for current flags; only selected enabled sources fetch.
+Inspect doctor output; changing destinations does not change source enablement.
+Installed use requires publication and explicit
 refresh, not merely editing this checkout.
 
 ## Related files
@@ -186,5 +197,6 @@ refresh, not merely editing this checkout.
   collector acceptance, a live collection run or local production-state use.
   Offline fixtures and regression suites cover the implemented collection behavior,
   including persisted 304 baselines and failed-backfill recovery; canonical ticket
-  ARC-0066 records the commands/results. Archive tests and full regression have not
-  yet been executed. No macOS/Homebrew runtime verification is claimed.
+  ARC-0066 records the commands/results. Shared-destination offline regressions and
+  an offline notes-repository export also passed; ARC-0068 records that follow-up.
+  No macOS/Homebrew runtime verification is claimed.
