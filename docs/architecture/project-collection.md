@@ -6,14 +6,16 @@ ARC-0066 adds local collection/last-run state to the ARC-0065
 [watch schema](watch-configuration.md). This describes the current checkout, not
 an installed deployment or completion of the integrated project-updates outcome. See the
 [check guide](../guides/project-checks.md) for invocation and activation boundaries.
-Reports, review/opportunity interfaces and agent handoff remain planned.
+[Changelog archives](changelog-archives.md) are automatically derived after active
+checks commit. Arcana only stashes source facts; external users/agents own review,
+analysis and tickets. There is no review/opportunity/report layer or scheduler.
 
 ## API / Interfaces
 
 | Component | Contract |
 | --- | --- |
 | `ArcanaCollect.run(argv, manifest_path:)` | Strict watch loading, target/options validation, text or version-1 JSON summary and exit status. |
-| `Collector#check(apps:, since: nil)` | Exact registry app IDs; enabled relationships grouped by source; maximum 20 sources. Injected store, adapters and clock support offline fixtures. |
+| `Collector#check(apps:, since: nil)` | Exact registry app IDs; enabled relationships grouped by source; maximum 20 sources. Injected store, adapters, clock and optional archiver support offline fixtures. |
 | `Store#locked`, `#read`, `#write` | Version-1 JSON validation, local single-writer lock, atomic snapshot replacement. |
 | `Adapters#collect(project, retain_from:, known_ids: [], cached_pages: {})` | Returns normalized `entries`, bounded parsed `pages` and coverage `notes`; failure is not an empty successful result. |
 | `Transport#get(url, headers: {})` | Bounded HTTPS GETs to approved source endpoints; optional conditional validators. |
@@ -24,7 +26,9 @@ Normalized entries contain `external_id`, `url`, `title`, `body`, `published_at`
 a revision, not a review decision. UTC timestamps use exactly six fractional
 digits (`YYYY-MM-DDTHH:MM:SS.ffffffZ`). Missing dates are explicit; malformed dates
 fail validation. The check JSON contains statuses/bounds/notes/counts, not an
-evidence packet or observation bodies.
+raw changelog packet or observation bodies. Active results include a separate
+`archive` status/path/count summary; archive failure causes exit 1 even if the
+collection `status` is successful. Disabled results omit `archive`.
 
 ## Data Flow
 
@@ -57,7 +61,11 @@ evidence packet or observation bodies.
 7. App attempts distinguish `success`, `partial` and `failed`. Full success requires
    all member sources to succeed and contiguous coverage of each current
    generation's required interval through run start. Only full success advances
-   `successful_at`/`successful_generation`; a newer attempt does not erase them.
+    `successful_at`/`successful_generation`; a newer attempt does not erase them.
+8. After committing final state, call `Exporter#write_snapshot` under the same
+   Store lock. Archive failure does not roll back committed collection progress;
+   standalone offline export can retry. Archive files are not a transaction with
+   state or with each other; see the [archive contract](changelog-archives.md).
 
 ### Source completeness and qualification
 
@@ -100,7 +108,11 @@ ${XDG_STATE_HOME:-~/.local/state}/arcana/updates/state.json
 
 Version 1 contains `origins`, `sources`, `relationships`, `apps`, `observations`,
 `decisions` and `opportunities`. The latter two maps are preserved, not mutated by
-checks or exposed as implemented review APIs. Source records hold attempts,
+checks or export. Their contents, including any legacy review namespaces and
+nested versions, remain opaque: no interpretation, migration, deletion or old
+review-schema dependency. The root version and collection fields still validate;
+the two legacy fields must remain string-keyed maps. Review modules/commands are removed.
+Source records hold attempts,
 successful dates, intervals, `cache_from`, parsed `pages` and notes; relationship
 coverage holds independent required lower bounds and intervals per generation.
 
@@ -124,7 +136,8 @@ cross-machine work; durable-state integration still needs an explicit contract.
   New directories use `0700`, new state/lock files `0600`; unsafe existing paths
   fail instead of force-chmod repair.
 - `write.lock` beside state uses a local advisory exclusive lock, waiting at most
-  five seconds. The lock covers collection and writes. It is not a remote writer
+  five seconds. The lock covers collection, state writes and automatic archives;
+  standalone export rereads under that lock when it has data. It is not a remote writer
   lease; no synchronization engine or multi-machine concurrency protection is added.
 - Same-directory temporary write, flush/fsync and rename replace one snapshot.
   Observations/revisions, successful coverage and parsed pages commit together;
@@ -166,10 +179,12 @@ refresh, not merely editing this checkout.
 - [Collector fixtures](../../test/arcana_collect_test.rb) and
   [adapter fixtures](../../test/arcana_collect_adapters_test.rb) — offline routine
   validation, not evidence of current runtime acceptance.
-- [Project-updates plan](../plans/project-updates.md) — original design, remaining
-  review/reports work and validation gates. Two public read-only `gh` metadata
+- [Archive architecture](changelog-archives.md) — retained Markdown and offline export.
+- [Project-updates plan](../plans/project-updates.md) — scope, recorded baseline
+  revisions and validation gates. Two public read-only `gh` metadata
   GETs during qualification were separately recorded; they were not runtime
-   collector acceptance, a live collection run or local production-state use.
-   Offline fixtures and regression suites cover the implemented behavior, including
-   persisted 304 baselines and failed-backfill recovery; canonical ticket ARC-0066
-   records the commands/results. No macOS/Homebrew runtime verification is claimed.
+  collector acceptance, a live collection run or local production-state use.
+  Offline fixtures and regression suites cover the implemented collection behavior,
+  including persisted 304 baselines and failed-backfill recovery; canonical ticket
+  ARC-0066 records the commands/results. Archive tests and full regression have not
+  yet been executed. No macOS/Homebrew runtime verification is claimed.

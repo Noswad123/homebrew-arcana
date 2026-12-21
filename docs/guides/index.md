@@ -7,3 +7,5 @@ versions can lag local changes.
   and validate it without installing tools or checking remote projects.
 - [Project checks](project-checks.md) — bounded collection, local last-run state,
   disabled defaults and explicit activation/publication boundaries.
+- [Changelog archives](changelog-archives.md) — automatic dated Markdown stashing,
+  offline regeneration and archive-failure recovery.

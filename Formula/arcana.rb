@@ -15,6 +15,7 @@ class Arcana < Formula
     pkgshare.install "tools.yaml", "Formula", "Casks"
     pkgshare.install "scripts/arcana-source.rb", "scripts/arcana-dispatch.rb", "scripts/arcana-watch.rb"
     pkgshare.install "scripts/arcana-collect.rb", "scripts/arcana-collect-state.rb", "scripts/arcana-collect-adapters.rb"
+    pkgshare.install "scripts/arcana-archive.rb", "scripts/arcana-export.rb"
   end
 
   test do
@@ -22,5 +23,6 @@ class Arcana < Formula
     assert_match "Usage: arcana source", shell_output("#{bin}/arcana source --help")
     assert_match '"version":1', shell_output("#{bin}/arcana doctor --watch --format json")
     assert_match "Usage: arcana check", shell_output("#{bin}/arcana check --help")
+    assert_match "Usage: arcana export", shell_output("#{bin}/arcana export --help")
   end
 end

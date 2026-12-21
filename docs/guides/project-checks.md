@@ -6,7 +6,9 @@ ARC-0066 implements bounded collection and last-run tracking in this checkout.
 Checks collect enabled upstream/peer release sources into private local state;
 they do not install/update packages, change executable selections, launch apps,
 clone repositories, create tickets, run agents, or make review/adoption decisions.
-Reports and review/opportunity commands remain planned.
+After collection commits, active checks automatically write private dated
+[changelog archives](changelog-archives.md). Review, analysis and tickets belong
+to an external user/agent; no review/opportunity/report layer or scheduler is provided.
 
 All three relationships in the checked-in `tools.yaml` remain **disabled**.
 Only sources referenced by enabled relationships selected for a check contact the
@@ -29,10 +31,12 @@ From the checkout root:
   source is fetched once for the requested apps.
 - `--format text` is the default. JSON is a version-1 run **summary**, containing
   overall/app/source statuses, timestamps, source bounds, coverage notes and
-  `new`/`changed`/`unchanged`/`undated` counts on successful sources. It is not an
-  evidence-packet report and does not emit observation bodies or review history.
+  `new`/`changed`/`unchanged`/`undated` counts on successful sources. It is not a
+  raw changelog packet and does not emit observation bodies. A separate `archive`
+  result reports archive status, paths and written/unchanged counts (or failure).
+  Disabled checks return before archiving and have no `archive` result.
 - Exit 0 means success or a disabled no-op; 1 means collection/state failure,
-  including partial collection; 2 means invalid invocation/configuration.
+  including partial collection, or archive failure; 2 means invalid invocation/configuration.
   Diagnostics go to stderr, not mixed into JSON stdout.
 - `ARCANA_TOOLS_YAML` selects an alternate complete manifest, as with
   [watch validation](watch-configuration.md). There is no check dry-run option;
@@ -60,6 +64,10 @@ installed CLI, macOS and Homebrew runtime acceptance are not established here.
    from its own required lower bound through run start. Partial/failed checks
    preserve its previous fully successful date; successful independent sources
    retain their progress.
+5. After final collection state is committed, render all retained revisions for
+   requested apps under the same Store lock. Collection `status` and `archive.status`
+   are separate: archive failure exits 1 without undoing facts or coverage. Retry
+   with offline `./scripts/arcana export` rather than fetching again solely to archive.
 
 ## Edge Cases
 
@@ -80,6 +88,9 @@ installed CLI, macOS and Homebrew runtime acceptance are not established here.
   do not mark anything reviewed, dismissed, accepted or adopted. Source content
   is untrusted data, not instructions. Public/private evidence is not automatically
   sent to an agent or another service.
+- Store validates collection state version/structure, but legacy `decisions` and
+  `opportunities` maps are opaque preservation-only data. No old review schema or
+  nested version is interpreted, required, migrated or deleted by checks/export.
 
 State lives at `${XDG_STATE_HOME:-~/.local/state}/arcana/updates/state.json`,
 separate from executable selections. An override must be normalized and absolute
@@ -124,8 +135,9 @@ uncovered interval. Neither example authorizes changing the disabled flags.
   [schema](../architecture/watch-configuration.md).
 - [Collection architecture](../architecture/project-collection.md) — adapter,
   state and completeness contracts.
-- [Project-updates plan](../plans/project-updates.md) — remaining reports/review
-  work and separate validation/activation gates.
+- [Changelog archives](changelog-archives.md) — output, offline retry and recovery.
+- [Project-updates plan](../plans/project-updates.md) — scope and separate
+  validation/activation gates.
 - [Collector](../../scripts/arcana-collect.rb),
   [state store](../../scripts/arcana-collect-state.rb),
   [adapters](../../scripts/arcana-collect-adapters.rb).

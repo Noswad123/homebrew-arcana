@@ -2,14 +2,16 @@
 
 require "optparse"
 require_relative "arcana-collect-state"
+require_relative "arcana-archive"
 
 module ArcanaCollect
   class Collector
     BASELINE = 30 * 86_400
     OVERLAP = 48 * 3600
 
-    def initialize(registry:, store:, adapters: Adapters.new, clock: -> { Time.now })
+    def initialize(registry:, store:, adapters: Adapters.new, clock: -> { Time.now }, archiver: nil)
       @registry, @store, @adapters, @clock = registry, store, adapters, clock
+      @archiver = archiver || ArcanaArchive::Exporter.new(registry: registry, store: store)
     end
 
     def check(apps:, since: nil)
@@ -110,7 +112,13 @@ module ArcanaCollect
         @store.write(state)
         statuses = app_results.values.map { |item| item["status"] } - ["disabled"]
         status = statuses.all? { |item| item == "success" } ? "success" : (statuses.all? { |item| item == "failed" } ? "failed" : "partial")
-        { "version" => 1, "status" => status, "started_at" => started, "finished_at" => finished, "apps" => app_results, "sources" => results }
+        begin
+          archive = @archiver.write_snapshot(state, apps: requested)
+        rescue ArcanaArchive::Error
+          archive = { "status" => "failed", "error" => "changelog archive failed; collected data is preserved; retry arcana export" }
+        end
+        { "version" => 1, "status" => status, "started_at" => started, "finished_at" => finished,
+          "apps" => app_results, "sources" => results, "archive" => archive }
       end
     rescue ArcanaWatch::Error
       raise UsageError, "source identity changed; retain original origins and assign new source IDs"
@@ -214,7 +222,7 @@ module ArcanaCollect
 
   def self.help
     "Usage: arcana check <app>... | --all [--since YYYY-MM-DD|RFC3339] [--format text|json]\n" \
-      "Collect enabled upstream/peer sources; package installs and executable selections are unchanged.\n" \
+      "Collect enabled sources and write dated per-app changelog archives; package operations are unchanged.\n" \
       "Options: --all --since DATE --format text|json -h --help\n"
   end
 
@@ -276,9 +284,18 @@ module ArcanaCollect
         item.fetch("notes", []).each { |note| puts "    #{note}" }
       end
       puts "No enabled relationships; no network or state writes." if result["status"] == "disabled"
+      if result["archive"]
+        archive = result["archive"]
+        puts "Archive #{archive['status']}: #{archive['root']}" if archive["root"]
+        puts "  written=#{archive['written']} unchanged=#{archive['unchanged']}" if archive.key?("written")
+        puts "  #{archive['error']}" if archive["error"]
+      end
     end
-    %w[success disabled].include?(result["status"]) ? 0 : 1
-  rescue ArcanaWatch::Error, UsageError, OptionParser::ParseError => error
+    (%w[success disabled].include?(result["status"]) && result.fetch("archive", {})["status"] != "failed") ? 0 : 1
+  rescue OptionParser::ParseError
+    warn "arcana check: invalid options; use --help"
+    2
+  rescue ArcanaWatch::Error, UsageError => error
     warn "arcana check: #{error.message}"
     2
   rescue StateError => error

@@ -74,6 +74,7 @@ def usage
                 --watch validates watch metadata only; see doctor --watch --help
       list      Print tools from tools.yaml
       check     Collect enabled project releases/changelogs; see check --help
+      export    Regenerate local changelog archives without fetching; see export --help
       source    Select dev/brew payloads; see arcana source --help
 
     Options:
@@ -737,6 +738,22 @@ def command_doctor(data, options)
 
   print_install_state(data, options)
   exit(failures.empty? ? 0 : 1)
+end
+
+if ARGV.first == "export"
+  begin
+    script_dir = File.dirname(File.realpath(__FILE__))
+    archive_module = [File.join(__dir__, "arcana-export.rb"),
+                     File.expand_path("../share/arcana/arcana-export.rb", __dir__),
+                     File.expand_path("../share/arcana/arcana-export.rb", script_dir)]
+                    .find { |path| File.file?(path) }
+    raise LoadError, "archive module not found" unless archive_module
+    require archive_module
+    exit ArcanaArchive.run(ARGV.drop(1), manifest_path: ENV.fetch("ARCANA_TOOLS_YAML", MANIFEST_PATH))
+  rescue LoadError, SystemCallError, IOError
+    warn "arcana export: cannot load modules; reinstall arcana"
+    exit 1
+  end
 end
 
 if ARGV.first == "check"

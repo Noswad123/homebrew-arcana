@@ -617,7 +617,7 @@ class ArcanaCollectTest < Minitest::Test
     assert_equal original["sources"]["github"]["intervals"], state["sources"]["github"]["intervals"]
     assert_equal coverage(original), coverage(state)
     assert_equal original["apps"]["alpha"]["successful_generation"], state["apps"]["alpha"]["successful_generation"]
-    assert_equal %w[state.json write.lock], Dir.children(File.dirname(@path)).sort
+    assert_equal %w[changelogs state.json write.lock], Dir.children(File.dirname(@path)).sort
     assert_equal 0o600, File.stat(@path).mode & 0o777
   end
 
@@ -793,7 +793,7 @@ class ArcanaCollectTest < Minitest::Test
     share = File.join(prefix, "share", "arcana")
     FileUtils.mkdir_p([bin, share])
     FileUtils.cp(File.join(SCRIPTS, "arcana"), File.join(bin, "arcana"))
-    %w[arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-watch.rb].each do |name|
+    %w[arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb arcana-watch.rb arcana-archive.rb].each do |name|
       FileUtils.cp(File.join(SCRIPTS, name), File.join(share, name))
     end
     File.write(File.join(share, "tools.yaml"), YAML.dump(@data))

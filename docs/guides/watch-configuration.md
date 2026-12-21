@@ -2,9 +2,11 @@
 
 The current checkout supports external project/relationship metadata and read-only
 validation. ARC-0066 also implements bounded collection and last-run tracking via
-[project checks](project-checks.md). Reports and review remain planned in the
-[project-updates plan](../plans/project-updates.md); checks do not run agents or
-create tickets. This page's `doctor --watch` commands remain read-only.
+[project checks](project-checks.md), which automatically write local
+[changelog archives](changelog-archives.md) after collection commits. Offline
+export regenerates archives from stored facts; review and tickets belong to an
+external user/agent, not Arcana. See the [scope plan](../plans/project-updates.md).
+This page's `doctor --watch` commands remain read-only.
 
 ## Validate configuration
 

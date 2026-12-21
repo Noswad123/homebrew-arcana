@@ -107,12 +107,18 @@ each `arcana update`, not a guarantee that a build is needed every time.
 The current checkout supports read-only upstream/peer metadata validation via
 `./scripts/arcana doctor --watch` and bounded collection/last-run tracking via
 `./scripts/arcana check`. See [watch configuration](docs/guides/watch-configuration.md)
-and [project checks](docs/guides/project-checks.md). All three initial relationships
-remain disabled pending explicit user-reviewed activation; disabled checks create
-no files and contact no network. Check JSON is a summary, not an evidence packet;
-reports and review remain planned. Installed use requires explicit publication
-and refresh; checkout edits do not update an already-installed manager. Final
-ARC-0066 validation and macOS/Homebrew runtime acceptance are not claimed.
+and [project checks](docs/guides/project-checks.md). Active checks automatically
+stash dated local Markdown [changelog archives](docs/guides/changelog-archives.md)
+after committing collection facts/checkpoints; `./scripts/arcana export` regenerates
+them offline from stored facts. Arcana does not analyze changes, infer feature
+gaps, track review/opportunities, or create tickets; an external user/agent owns that work.
+All three initial relationships remain disabled pending explicit user-reviewed
+activation; disabled checks create no files and contact no network. Check JSON
+and export JSON are status/path/count summaries, not raw changelog packets. Installed
+use requires explicit publication and refresh; checkout edits do not update an
+already-installed manager. Archive and full offline regression tests passed;
+canonical tickets record verification and acceptance. No scheduler is
+configured. Installed macOS/Homebrew runtime verification is not claimed.
 
 Or install tools individually (initial installs, after the HEAD formulae are
 published; use Arcana for existing stable-to-HEAD migrations):

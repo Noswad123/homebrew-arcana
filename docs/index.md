@@ -7,17 +7,19 @@ migration procedures.
 ## Current checkout
 
 - [Guides](guides/index.md) — task-oriented usage, including read-only watch
-  configuration validation and [project checks](guides/project-checks.md).
+  configuration validation, [project checks](guides/project-checks.md), and
+  [changelog archives](guides/changelog-archives.md).
 - [Architecture](architecture/index.md) — implemented configuration and
   [collection contracts](architecture/project-collection.md), including local
-  last-run state and bounded source adapters. Checked-in sources remain disabled;
+  last-run state, bounded source adapters and
+  [archive contracts](architecture/changelog-archives.md). Checked-in sources remain disabled;
   installed CLI use requires explicit publication and refresh.
 
-## Planned extensions
+## Scope and remaining inputs
 
 - [Plans](plans/index.md) — proposed changes, separate from installed behavior.
-- [Project updates](plans/project-updates.md) — incremental upstream/peer checks
-  and last-run tracking are implemented in the checkout; review/opportunities and
-  agent-ready evidence packets remain planned. ARC-0066 offline regressions passed;
-  bounded acceptance is recorded in the canonical ticket, separately from
-  installed/macOS/Homebrew runtime qualification.
+- [Project updates](plans/project-updates.md) — collection and local changelog
+  stashing only; external users/agents own analysis and tickets. Offline archive
+  and regression tests passed. Canonical tickets own verification and acceptance;
+  checkout implementation does not establish installed/macOS/Homebrew runtime
+  qualification or human acceptance. Scheduling is deferred, not configured.
