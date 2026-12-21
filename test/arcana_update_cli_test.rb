@@ -15,7 +15,8 @@ class ArcanaUpdateCliTest < Minitest::Test
   CANONICAL = "noswad123/arcana"
   LEGACY = "noswad123/jamal-arcana"
   MODULES = %w[arcana-update.rb arcana-brew-helper.rb arcana-source.rb arcana-dispatch.rb
-               arcana-watch.rb arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb].freeze
+               arcana-watch.rb arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb
+               arcana-archive.rb arcana-archive-destination.rb arcana-export.rb].freeze
 
   # Implements the wire protocol, not the helper's Homebrew-private Ruby APIs.
   # Every invocation is logged before dispatch; mutations and unknown calls abort.
@@ -327,7 +328,11 @@ class ArcanaUpdateCliTest < Minitest::Test
     @manifest = YAML.safe_load(File.read(File.join(share, "tools.yaml")))
     relationships = @manifest.fetch("watch").fetch("relationships")
     refute_empty relationships
-    relationships.each { |item| assert_equal false, item.fetch("enabled") }
+    # Exercise disabled/offline dispatch without changing the shipped registry's
+    # enabled relationships or ever pointing archives at the caller's notes.
+    relationships.each { |item| item["enabled"] = false }
+    File.write(File.join(share, "tools.yaml"), YAML.dump(@manifest))
+    @env["NOTES_DIR"] = File.join(@dir, "fixture-notes")
     write_fixture(stable: "coven")
     @env["ARCANA_TOOLS_YAML"] = nil
     public_bin = File.join(@dir, "public", "bin")
@@ -362,6 +367,7 @@ class ArcanaUpdateCliTest < Minitest::Test
       result.fetch("apps").each_value { |item| assert_equal "disabled", item.fetch("status") }
       assert_empty @calls
       assert_read_only
+      refute_path_exists @env.fetch("NOTES_DIR")
     end
 
     # Source help must load source + dispatch without depending on updater/brew.

@@ -14,6 +14,31 @@ installation is not proof of API compatibility. macOS GUI casks remain versioned
 releases; automatic legacy identity repair is **formula-only**, not a GUI/cask
 migration guarantee.
 
+## Ruby runtime bootstrap
+
+Arcana requires Ruby 3.1 or newer, not the older Ruby commonly selected by macOS's
+system PATH. Invoke the shell entrypoint (`scripts/arcana` in a checkout, or the
+installed `arcana` command); it probes the PATH interpreter before loading any
+command module. Compatible PATH Ruby is used without invoking Homebrew, including
+for offline source diagnostics and help.
+
+If that Ruby is absent or too old, the launcher queries `brew ruby` with incidental
+auto-update disabled for a compatible interpreter's absolute path. It validates
+that path and executes the **fresh** interpreter from the original shell, keeping
+the caller's PATH, explicit manifest, XDG locations and other environment values.
+Command modules are not loaded into Homebrew's process: its Ruby globals and
+filtered environment must not leak into Arcana. This fallback requires `brew` on
+PATH and does not run a tap update or install/upgrade Arcana packages. Homebrew may
+provision its own portable Ruby or update runtime caches. If neither runtime is
+suitable, Arcana stops with a minimum-version diagnostic before loading command
+modules or changing state.
+
+Calling an older Ruby explicitly with `ruby -x scripts/arcana` bypasses shell
+selection and receives that diagnostic instead; use the shell entrypoint.
+Runtime selection is separate from migration approval and never authorizes repairs
+or bypasses Homebrew trust checks. The [shell-launcher regressions](../../test/arcana_launcher_test.rb)
+exercise the startup path, not merely Ruby's `-x` command dispatch.
+
 ## API / Interfaces
 
 | Interface | Behavior |
@@ -49,7 +74,10 @@ approve the freshly reviewed supported plan; inherited flags cannot do so silent
    upstream checks, not an Arcana origin allowlist. Virtual/API-backed core taps
    without a checkout are supported and are not Git-inspected. Local work is left
    untouched.
-2. **Actual retained records, not inferred ownership.** Inventory reads all
+2. **Actual retained records, not inferred ownership.** Only real directory racks
+   and version directories are treated as installed formulae. Regular Cellar
+   housekeeping files such as `.keepme` and `.DS_Store` are ignored, not removed;
+   symlinks and unexpected entry types still block preflight. Inventory reads all
    retained formula receipts and supported Caskroom receipt layouts, collects
    canonical/legacy ownership, and snapshots scoped formula versions, receipt
    hashes, full native prefix links, linked-keg records, `opt` targets and aliases.

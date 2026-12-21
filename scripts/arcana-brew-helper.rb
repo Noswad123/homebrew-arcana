@@ -247,6 +247,14 @@ module ArcanaBrewHelper
       end
     end
 
+    def cellar_directory?(path)
+      stat = File.lstat(path)
+      raise Error, "symlink refused: #{path}" if stat.symlink?
+      return false if stat.file?
+      raise Error, "unexpected Cellar entry (#{stat.ftype}): #{path}" unless stat.directory?
+      true
+    end
+
     def inventory(names)
       raise Error, "names must be an array" unless names.is_a?(Array)
       names.each { |name| name!(name) }
@@ -264,9 +272,12 @@ module ArcanaBrewHelper
       end
       receipts = []
       Dir.children(cellar).sort.each do |name|
+        rack = File.join(cellar, name)
+        next unless cellar_directory?(rack)
         name!(name)
-        safe_path!(File.join(cellar, name), cellar)
-        Dir.children(File.join(cellar, name)).sort.each do |version|
+        safe_path!(rack, cellar)
+        Dir.children(rack).sort.each do |version|
+          next unless cellar_directory?(File.join(rack, version))
           record = formula_record(name, version)
           receipts << record if [LEGACY, CANONICAL].include?(record["tap"])
         rescue Error, SystemCallError => e
@@ -361,9 +372,15 @@ module ArcanaBrewHelper
       rack = File.join(cellar, name)
       versions = []
       hashes = {}
-      if present?(rack)
+      rack_present = begin
+        raise Error, "not a directory: #{rack}" unless cellar_directory?(rack)
+        true
+      rescue Errno::ENOENT
+        false
+      end
+      if rack_present
         safe_path!(rack, cellar)
-        versions = Dir.children(rack).sort
+        versions = Dir.children(rack).sort.select { |version| cellar_directory?(File.join(rack, version)) }
         versions.each do |version|
           hashes[version] = formula_record(name, version).fetch("sha256")
         end

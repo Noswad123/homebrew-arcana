@@ -19,6 +19,13 @@ and compatibility boundaries.
 
 ## Install
 
+Arcana requires Ruby 3.1 or newer. The shell entrypoint uses a compatible Ruby on
+PATH, or bootstraps through Homebrew's Ruby when PATH selects an older interpreter
+(such as macOS's system Ruby). Keep `brew` on PATH for that fallback. This selects
+an interpreter without updating Arcana packages or taps; Homebrew may provision
+its portable Ruby and update runtime caches if needed. See the
+[runtime bootstrap](docs/operations/guided-updates.md#ruby-runtime-bootstrap) notes.
+
 On a fresh install, bootstrap Arcana and manage the ecosystem from this repo's
 manifest. For an existing stable Arcana, use the bootstrap guidance under
 [Update behavior](#update-behavior) instead of installing HEAD over it:
@@ -286,8 +293,10 @@ update an already-installed Arcana or publish a new Homebrew package.
   affects **new invocations only**. Existing services and workspaces keep their
   current builds and endpoints until explicitly restarted or handed off.
 
-`status` and `doctor` are read-only and never invoke Homebrew or application
-executables. They show selections, targets, required helpers, and launcher/runtime
+After interpreter startup, `status` and `doctor` are read-only and never invoke
+Homebrew or application payloads. The shell runtime fallback described above can
+invoke `brew ruby` before command dispatch when PATH has no compatible Ruby.
+They show selections, targets, required helpers, and launcher/runtime
 health; they exit nonzero for unhealthy selections. Unselected apps are
 informational. These checks establish file-level readiness, not protocol or
 running-service compatibility.

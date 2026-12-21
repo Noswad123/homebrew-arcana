@@ -1,7 +1,40 @@
 #!/bin/sh
-exec ruby --disable=gems -x "$0" "$@"
+# Keep the normal path independent of Homebrew for offline/source diagnostics.
+if command -v ruby >/dev/null 2>&1 &&
+   ruby --disable=gems -e 'exit((RUBY_VERSION.split(".").first(2).map(&:to_i) <=> [3, 1]) >= 0 ? 0 : 1)' >/dev/null 2>&1; then
+  exec ruby --disable=gems -x "$0" "$@"
+fi
+
+if command -v brew >/dev/null 2>&1; then
+  # Query only: Homebrew filters its environment. Exec from this original shell
+  # so caller PATH, explicit manifests and XDG/source locations remain intact.
+  if arcana_ruby=$(HOMEBREW_NO_AUTO_UPDATE=1 brew ruby -- -e '
+    if (RUBY_VERSION.split(".").first(2).map(&:to_i) <=> [3, 1]) < 0
+      abort "arcana: Homebrew Ruby #{RUBY_VERSION} is too old; Ruby 3.1 or newer is required."
+    end
+    require "rbconfig"
+    puts RbConfig.ruby
+  '); then
+    case "$arcana_ruby" in
+      /*)
+        if [ -f "$arcana_ruby" ] && [ -x "$arcana_ruby" ]; then
+          exec "$arcana_ruby" --disable=gems -x "$0" "$@"
+        fi
+        ;;
+    esac
+  fi
+  printf '%s\n' 'arcana: could not select a usable Homebrew Ruby; Ruby 3.1 or newer is required.' >&2
+  exit 1
+fi
+
+printf '%s\n' 'arcana: Ruby 3.1 or newer is required. Put a compatible Ruby or Homebrew on PATH.' >&2
+exit 1
 #!ruby
 # frozen_string_literal: true
+
+if (RUBY_VERSION.split(".").first(2).map(&:to_i) <=> [3, 1]) < 0
+  abort "arcana: Ruby 3.1 or newer is required; launch the shell entrypoint to select a compatible runtime."
+end
 
 require "optparse"
 require "digest"

@@ -5,6 +5,7 @@ require "tmpdir"
 require "fileutils"
 require "stringio"
 require "rbconfig"
+require "socket"
 require_relative "../scripts/arcana-brew-helper"
 
 # Only these narrow doubles can mutate anything, and only beneath the fixture root.
@@ -343,6 +344,179 @@ class ArcanaBrewHelperTest < Minitest::Test
     assert_equal({ "receipt_api" => true, "exact_links" => true }, result.fetch("capabilities"))
     Tap.entries.delete(NEW)
     assert_equal({ "installed" => false, "path" => Tap.expected_paths.fetch(NEW) }, inventory.fetch("taps").fetch(NEW))
+  end
+
+  def with_no_entry_reads(paths)
+    originals = %i[open read binread realpath stat exist? directory? file?].to_h { |method| [method, File.method(method)] }
+    children = Dir.method(:children)
+    originals.each do |method, original|
+      File.define_singleton_method(method) do |path, *args, **kwargs, &block|
+        raise "unexpected entry access: #{path}" if paths.include?(path.to_s)
+        original.call(path, *args, **kwargs, &block)
+      end
+    end
+    Dir.define_singleton_method(:children) do |path, *args, **kwargs|
+      raise "unexpected entry traversal: #{path}" if paths.include?(path.to_s)
+      children.call(path, *args, **kwargs)
+    end
+    yield
+  ensure
+    originals.each { |method, original| File.define_singleton_method(method, original) }
+    Dir.define_singleton_method(:children, children)
+  end
+
+  def test_inventory_ignores_regular_metadata_files_at_both_levels_without_reads
+    expected = inventory
+    markers = [@cellar, File.join(@cellar, "yggdrasil")].flat_map do |root|
+      %w[.keepme .DS_Store README].map do |name|
+        path = File.join(root, name)
+        bytes = "housekeeping #{name}\x00\xff".b
+        File.binwrite(path, bytes)
+        File.chmod(0o640, path)
+        [path, bytes, File.lstat(path).mode]
+      end
+    end
+    with_no_entry_reads(markers.map(&:first)) do
+      result = inventory
+      assert_empty result.fetch("blockers")
+      assert_equal expected.fetch("receipts"), result.fetch("receipts")
+      assert_equal expected.fetch("kegs"), result.fetch("kegs")
+    end
+    markers.each do |path, bytes, mode|
+      assert_equal bytes, File.binread(path)
+      assert_equal mode, File.lstat(path).mode
+    end
+    assert_empty Tab.writes
+    assert_empty Keg.calls
+  end
+
+  def test_marker_only_cellar_allows_missing_package_empty_snapshot
+    FileUtils.remove_entry(File.join(@cellar, "yggdrasil"))
+    markers = %w[.keepme .DS_Store README].map do |name|
+      path = File.join(@cellar, name)
+      File.write(path, "keep #{name}")
+      [path, File.binread(path), File.lstat(path).mode]
+    end
+    with_no_entry_reads(markers.map(&:first)) do
+      result = inventory(["arcana"])
+      assert_empty result.fetch("blockers")
+      assert_empty result.fetch("receipts")
+      state = result.fetch("kegs").fetch("arcana")
+      expected = { "versions" => [], "linked" => nil, "opt" => nil, "receipts" => {},
+                   "links" => {}, "link_state" => {}, "opt_links" => {} }
+      assert_equal expected, state.reject { |key, _| key == "fingerprint" }
+      HELPER.send(:validate_snapshot!, state)
+    end
+    markers.each do |path, bytes, mode|
+      assert_equal bytes, File.binread(path)
+      assert_equal mode, File.lstat(path).mode
+    end
+    assert_empty Tab.writes
+    assert_empty Keg.calls
+  end
+
+  def test_metadata_named_symlinks_are_blocked_without_following_at_both_levels
+    outside = File.join(@tmp, "outside")
+    FileUtils.mkdir_p(outside)
+    sentinel = File.join(outside, "sentinel")
+    File.write(sentinel, "outside untouched")
+    mode = File.lstat(sentinel).mode
+    [@cellar, File.join(@cellar, "yggdrasil")].each do |root|
+      [outside, sentinel, File.join(outside, "missing")].each do |target|
+        path = File.join(root, ".keepme")
+        File.symlink(target, path)
+        with_no_entry_reads([path, outside, sentinel, target]) do
+          result = inventory
+          assert_includes result.fetch("blockers"), "#{root == @cellar ? '.keepme' : 'yggdrasil/.keepme'}: symlink refused: #{path}"
+          if root != @cellar
+            error = assert_raises(HELPER::Error) { HELPER.send(:snapshot, "yggdrasil") }
+            assert_match(/symlink refused/, error.message)
+          end
+        end
+        assert_equal target, File.readlink(path)
+        assert_equal "outside untouched", File.read(sentinel)
+        assert_equal mode, File.lstat(sentinel).mode
+        refute File.exist?(File.join(outside, "missing"))
+        File.unlink(path)
+      end
+    end
+    assert_empty Tab.writes
+    assert_empty Keg.calls
+  end
+
+  def test_unexpected_fifo_and_socket_entries_are_blocked_at_both_levels
+    [@cellar, File.join(@cellar, "yggdrasil")].each do |root|
+      path = File.join(root, ".keepme")
+      [:fifo, :socket].each do |type|
+        server = nil
+        if type == :fifo
+          File.mkfifo(path)
+        else
+          server = Dir.chdir(root) { UNIXServer.new(".keepme") }
+        end
+        with_no_entry_reads([path]) do
+          result = inventory
+          assert result.fetch("blockers").any? { |message| message.include?("unexpected Cellar entry") && message.include?(path) }
+        end
+        assert_equal type.to_s, File.lstat(path).ftype
+      ensure
+        server&.close
+        File.unlink(path) if File.exist?(path)
+      end
+    end
+    assert_empty Tab.writes
+    assert_empty Keg.calls
+  end
+
+  def test_invalid_directory_names_are_not_ignored_as_metadata
+    [@cellar, File.join(@cellar, "yggdrasil")].each do |root|
+      path = File.join(root, ".keepme")
+      Dir.mkdir(path)
+      result = inventory
+      assert result.fetch("blockers").any? { |message| message.include?(".keepme: invalid") }
+      assert File.lstat(path).directory?
+      Dir.rmdir(path)
+    end
+    assert_empty Tab.writes
+    assert_empty Keg.calls
+  end
+
+  def test_metadata_does_not_hide_missing_or_malformed_version_receipts
+    rack = File.join(@cellar, "yggdrasil")
+    marker = File.join(rack, ".keepme")
+    File.write(marker, "keep")
+    mode = File.lstat(marker).mode
+    version = File.join(rack, "3.0")
+    Dir.mkdir(version)
+    receipt = File.join(version, HELPER::RECEIPT)
+    [nil, "not json"].each do |bytes|
+      File.write(receipt, bytes) if bytes
+      with_no_entry_reads([marker]) do
+        result = inventory
+        assert result.fetch("blockers").any? { |message| message.start_with?("yggdrasil/3.0:") }
+        refute result.fetch("kegs").key?("yggdrasil")
+      end
+    end
+    assert_equal "keep", File.read(marker)
+    assert_equal mode, File.lstat(marker).mode
+    assert_empty Tab.writes
+    assert_empty Keg.calls
+  end
+
+  def test_explicitly_selected_regular_file_rack_is_blocked_not_missing
+    rack = File.join(@cellar, "arcana")
+    File.write(rack, "not a rack")
+    File.chmod(0o640, rack)
+    mode = File.lstat(rack).mode
+    with_no_entry_reads([rack]) do
+      result = inventory(["arcana"])
+      assert_includes result.fetch("blockers"), "arcana: not a directory: #{rack}"
+      refute result.fetch("kegs").key?("arcana")
+    end
+    assert_equal "not a rack", File.read(rack)
+    assert_equal mode, File.lstat(rack).mode
+    assert_empty Tab.writes
+    assert_empty Keg.calls
   end
 
   def test_all_taps_checked_for_local_work_and_origin_is_exact
