@@ -66,6 +66,28 @@ module ArcanaCollect
       @path, @lock_timeout = path, lock_timeout
     end
 
+    def path
+      @path.dup
+    end
+
+    # Shared read-only ancestry guard for canonical state and derived archives.
+    def self.safe_directories!(directory)
+      unless directory.is_a?(String) && directory.start_with?("/") && File.expand_path(directory) == directory && !directory.match?(/[\p{Cc}\p{Cf}]/)
+        raise StateError, "collection directory must be normalized and absolute"
+      end
+      path = directory
+      loop do
+        if File.exist?(path) || File.symlink?(path)
+          stat = File.lstat(path)
+          unless stat.directory? && [Process.uid, 0].include?(stat.uid) && (stat.mode & 0o022).zero?
+            raise StateError, "collection directory ancestry is unsafe; require trusted ownership and no group/other writes"
+          end
+        end
+        break if path == "/"
+        path = File.dirname(path)
+      end
+    end
+
     def read
       directories!
       return self.class.empty unless File.exist?(@path) || File.symlink?(@path)
@@ -80,7 +102,7 @@ module ArcanaCollect
       state = JSON.parse(data, object_class: UniqueHash, max_nesting: 64, allow_duplicate_key: false)
       validate!(state)
       # The parser-only duplicate-key guard must not reject normal subsequent
-      # updates to a loaded snapshot (including future review decisions).
+      # updates to a loaded snapshot (including opaque legacy maps).
       self.class.copy(state)
     rescue JSON::ParserError, JSON::NestingError
       raise StateError, "invalid collection state JSON; original file preserved"
@@ -226,17 +248,7 @@ module ArcanaCollect
     private
 
     def directories!
-      path = File.dirname(@path)
-      loop do
-        if File.exist?(path) || File.symlink?(path)
-          stat = File.lstat(path)
-          unless stat.directory? && [Process.uid, 0].include?(stat.uid) && (stat.mode & 0o022).zero?
-            raise StateError, "collection directory ancestry is unsafe; require trusted ownership and no group/other writes"
-          end
-        end
-        break if path == "/"
-        path = File.dirname(path)
-      end
+      self.class.safe_directories!(File.dirname(@path))
     end
 
     def private_file!(stat)

@@ -4,7 +4,7 @@ Implemented by [arcana-watch.rb](../../scripts/arcana-watch.rb) for ARC-0065.
 This module is a configuration contract, **not a collector or persistent decision store**.
 ARC-0066's separate [collection implementation](project-collection.md) consumes it.
 See the [guide](../guides/watch-configuration.md) for validation commands and the
-[project-updates plan](../plans/project-updates.md) for later delivery slices.
+[project-updates plan](../plans/project-updates.md) for scope and unresolved boundaries.
 
 ## Ownership and loading
 
