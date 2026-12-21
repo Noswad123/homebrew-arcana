@@ -41,17 +41,23 @@ class Wisp < Formula
 
       Installation does not modify the action catalog or window manager
       configuration, register autostart, or launch the native helper.
+      A platform-native helper is bundled; use wisp doctor for diagnostics.
       #{if OS.linux?
           "\nThe Linux Wayland helper uses system /usr/bin/python3 and requires distro-provided\n" \
-            "PyGObject, Pycairo, GTK 3 and gtk-layer-shell (not Homebrew Python packages)."
+            "PyGObject, Pycairo, GTK 3 (Gtk/Gdk 3.0) and gtk-layer-shell (GtkLayerShell 0.1),\n" \
+            "not Homebrew Python packages. On Arch: pacman -S python-gobject python-cairo gtk3 gtk-layer-shell\n" \
+            "On Linux, wisp doctor runs the helper with --check for imports only, without opening a panel;\n" \
+            "display not checked: this does not validate a Wayland session or compositor support."
       end}
     EOS
   end
 
   test do
+    helper = OS.mac? ? "wisp-hint-macos" : "wisp-hint-linux"
+    ENV["WISP_SOCKET_PATH"] = (testpath/"wispd.sock").to_s
+    ENV["WISP_HINT_HELPER"] = (bin/helper).to_s
     assert_match "Usage:", shell_output("#{bin}/wisp --help")
     assert_match "wisp: doctor", shell_output("#{bin}/wisp doctor")
-    helper = OS.mac? ? "wisp-hint-macos" : "wisp-hint-linux"
     assert_predicate bin/helper, :executable?
   end
 end

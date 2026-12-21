@@ -25,7 +25,7 @@ MANIFEST_PATH = candidate_manifest_paths.find { |path| File.exist?(path) } || ca
 ROOT = File.dirname(MANIFEST_PATH)
 SELF_FORMULA = "arcana"
 
-Options = Struct.new(:dry_run, :include_optional, :include_casks, keyword_init: true)
+Options = Struct.new(:dry_run, :include_optional, :include_casks, :repair, :yes, :resume, keyword_init: true)
 
 class UpdateResults
   def initialize
@@ -81,6 +81,13 @@ def usage
       --dry-run            Print brew commands without running them
       --include-optional   Include optional helper tools
       --no-casks           Skip cask entries; casks are also skipped on Linuxbrew
+      --repair             Authorize the displayed, supported migration repairs
+      --yes                Approve repairs noninteractively (also requires --repair)
+      --resume             Verify and resume an unfinished guided workflow
+
+    Canonical Arcana installs, updates and self-updates inspect the whole plan
+    before changing packages. Interactive repairs require confirmation;
+    unattended repairs require both --repair and --yes. No force or cleanup.
   USAGE
 end
 
@@ -111,11 +118,15 @@ def print_casks_skipped(options)
 end
 
 def parse_args(argv)
-  options = Options.new(dry_run: false, include_optional: false, include_casks: true)
+  options = Options.new(dry_run: false, include_optional: false, include_casks: true,
+                        repair: false, yes: false, resume: false)
   parser = OptionParser.new do |opts|
     opts.on("--dry-run") { options.dry_run = true }
     opts.on("--include-optional") { options.include_optional = true }
     opts.on("--no-casks") { options.include_casks = false }
+    opts.on("--repair") { options.repair = true }
+    opts.on("--yes") { options.yes = true }
+    opts.on("--resume") { options.resume = true }
     opts.on("-h", "--help") do
       puts usage
       exit 0
@@ -129,6 +140,10 @@ def parse_args(argv)
   end
 
   parser.parse!(argv)
+  raise OptionParser::InvalidArgument, "unexpected arguments: #{argv.join(' ')}" unless argv.empty?
+  if %w[doctor list].include?(command) && (options.repair || options.yes || options.resume)
+    raise OptionParser::InvalidArgument, "repair/approval/resume options require install, update or self-update"
+  end
   [command, options]
 end
 
@@ -810,6 +825,21 @@ begin
   command, options = parse_args(ARGV)
   data = manifest
 
+  if %w[install update self-update].include?(command)
+    if tap_name(data).downcase == "noswad123/arcana"
+      update_module = [File.join(__dir__, "arcana-update.rb"),
+                       File.expand_path("../share/arcana/arcana-update.rb", __dir__),
+                       File.expand_path("../share/arcana/arcana-update.rb", File.realpath(__dir__))]
+                      .find { |path| File.file?(path) }
+      abort "Guided updater missing; use a complete reviewed Arcana checkout or installation" unless update_module
+      require update_module
+      exit ArcanaUpdate.run(command: command, data: data, options: options, root: ROOT,
+                           manifest_path: MANIFEST_PATH, program: $PROGRAM_NAME)
+    elsif options.repair || options.yes || options.resume
+      abort "Guided repair is only supported for the canonical Noswad123/arcana manifest"
+    end
+  end
+
   case command
   when "install"
     command_install(data, options)
@@ -827,4 +857,6 @@ rescue HeadStateError => e
 rescue OptionParser::ParseError => e
   warn "arcana: #{e.message}"
   exit 2
+rescue LoadError => e
+  abort "arcana: #{e.message}"
 end

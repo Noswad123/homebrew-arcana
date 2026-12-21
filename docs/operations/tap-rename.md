@@ -7,6 +7,14 @@ Source changes alone do not rename GitHub, move an installed tap, reconcile
 receipts, or replace installed Arcana. Publication, repository rename, and each
 machine's cutover require separate execution and verification.
 
+For the canonical manifest, [guided updates and recovery](guided-updates.md) is
+the current implementation-backed path for supported **formula** identity repair
+and stable/unlinked-to-HEAD migration. It replaces generic manual recovery steps
+for those supported states, including an already-present destination tap. The
+original Homebrew redirect procedure below remains a conditional alternative,
+not a prerequisite for the guided route. Do not combine the routes blindly.
+Neither route is live deployment authorization or macOS GUI acceptance evidence.
+
 | Identity | Before | After |
 | --- | --- | --- |
 | GitHub repository | `Noswad123/homebrew-jamal-arcana` | `Noswad123/homebrew-arcana` |
@@ -34,7 +42,9 @@ Before renaming the upstream repository:
 - Run isolated tests. Do not use ecosystem upgrades as a rename test.
 
 The HEAD-channel work and tap-identity migration are separate contracts. Existing
-stable installations may remain stable throughout the identity checks.
+stable installations may remain stable throughout redirect-only identity checks.
+The guided updater combines approved identity work with HEAD package policy;
+even `self-update` has global identity checks and possible receipt/tap changes.
 
 ## 2. Record each machine's baseline
 
@@ -57,10 +67,13 @@ source-state/launcher contents. On macOS include installed cask receipts. Save
 any operator-owned evidence in an intentionally chosen disk-backed location;
 do not overwrite receipts or copy bulk application data into temporary storage.
 
-The destination tap must be **absent**, and the old installed tap's remote must
-still name the old GitHub repository. If both taps exist, receipts are malformed,
-the tap checkout is dirty, or source doctor has pre-existing failures, stop and
-resolve that specific state before proceeding. Do not hide it with a reinstall.
+For the **redirect route only**, the destination tap must be absent and the old
+installed remote must still name the old GitHub repository. Both taps already
+present is not by itself a guided-updater blocker: it inventories both exact
+identities and retained receipts. Malformed receipts, unsafe remotes, dirty taps,
+stashes or local-only commits block guided preflight without changing local work.
+Record source-doctor failures separately; the updater does not repair source
+selections. Do not hide any inconsistent state with a reinstall.
 
 ## 3. Publish and rename once
 
@@ -77,9 +90,43 @@ repository-rename declaration.
 The local development checkout directory can retain its old basename until a
 later deliberate move. Its Git remote may be updated after the remote rename is
 verified. This is independent of the **installed tap remote**, which must remain
-untouched until Homebrew has processed the redirect.
+untouched until Homebrew has processed the redirect when choosing that route.
 
-## 4. Let Homebrew process the redirect
+## Guided route: supported formula identity and package migration
+
+After publication/review and explicit per-machine execution approval, use a
+complete reviewed checkout rather than an old installed manager. Preview first:
+
+```sh
+scripts/arcana update --dry-run
+```
+
+Follow the [guided operations guide](guided-updates.md#example-usage) for
+interactive execution, `--repair --yes` noninteractive approval and `--resume`
+with original flags. The plan adds a missing canonical tap through normal
+Homebrew trust checks, backs up and narrowly reconciles every retained legacy
+formula receipt through the Tab API, verifies preservation, and ordinarily
+untaps the clean legacy tap only after it owns no receipts. There is no force
+untap, broad reinstall or arbitrary stable-keg selection.
+Preflight also checks native cleanup effects and full prefix-link layouts,
+including recorded absences. Unsupported sparse layouts stop before mutation;
+do not hand-create symlinks to satisfy the gate. Native Homebrew commands retain
+normal terminal prompts/progress and do not bypass trust checks.
+
+Legacy cask receipts block **all** guided mutation before changes, including
+`self-update` and `--no-casks`. Seek maintained Homebrew-version-supported
+handling, or a separately reviewed manual plan preserving receipts and payloads;
+this guide does not supply a magic force command. The redirect route may handle
+casks only if its original prerequisites still hold and that Homebrew behavior
+is verified on the target machine.
+
+Ordinary canonical cask installs/upgrades are distinct: they support constrained,
+authorized receipt transitions with version/owner/preimage proof while retaining
+unrelated older histories. That does not enable legacy cask identity mutation or
+establish native macOS compatibility; see the operations guide's
+[validation boundary](guided-updates.md#validation-and-deployment-boundary).
+
+## 4. Conditional alternative: let Homebrew process the redirect
 
 The Homebrew implementation inspected during preparation supports redirect-aware
 tap migration: it can move the installed checkout and update matching formula
@@ -102,9 +149,10 @@ the redirect; review that decision rather than bypassing it. Do **not**:
 - Treat `brew migrate` as a generic fix for an unchanged-name tap transfer.
 
 An already-installed destination or already-rewritten remote can prevent the
-automatic identity/receipt path. In that case, retain both observations and plan
-a specific recovery. A separate old-tap bridge may be appropriate for other
-Homebrew versions, but is not implemented or implicitly authorized by this guide.
+automatic redirect identity/receipt path. In that case, retain both observations
+and evaluate the guided formula route rather than repeating generic manual steps.
+Unsupported states still need a specific maintained recovery plan; no alternate
+bridge or cask mutation is implicitly authorized here.
 
 ## 5. Verify identity before upgrading apps
 
@@ -126,18 +174,23 @@ Homebrew receipt migration does not rewrite Arcana's installed `tools.yaml`.
 **Do not run an old installed `arcana update` yet**: its old manifest can cause it
 to re-add the legacy tap before refreshing itself.
 
-Use the reviewed checkout, whose manifest names the new tap, only after step 5:
+For the redirect route, use the reviewed checkout, whose manifest names the new
+tap, only after step 5 and explicitly approved bootstrap execution. Preview first:
 
 ```sh
-./scripts/arcana self-update
+scripts/arcana self-update --dry-run
+# Mutating, only after approval (type yes for interactive repairs):
+scripts/arcana self-update
 arcana list
 arcana source status
 arcana source doctor
 arcana update --dry-run
 ```
 
-The first command changes only the manager package, but can perform the separately
-documented stable-to-HEAD migration. Check its retention/recovery messages.
+The mutating command scopes package work to the manager and can perform the
+stable-to-HEAD migration, but still checks global state and may reconcile identity
+before package work. It does not automatically re-execute; use the refreshed code
+on the next invocation. Check its retention/recovery messages.
 `arcana list` must report `Noswad123/arcana`. Verify that the installed manifest
 also names the new tap and that the public launcher resolves to the expected
 manager. Do not rely solely on a successful source-checkout invocation.
@@ -153,6 +206,30 @@ package receipts, and installed manager contents. Preserve the original kegs and
 source selections, stop at the failed phase, and diagnose its warnings before
 further mutation. Do not use broad reinstalls, force linking, receipt edits, or
 another repository rename merely to suppress an inconsistent intermediate state.
+
+The guided route records durable intents, receipt preimages and verified
+postconditions in its private prefix-specific journal. Resume only with the same
+command and original scope flags, using the verified installed manager after a
+handoff. It validates exact state and refuses uncertain interrupted operations.
+Handoff binds remaining identity repairs as well as package metadata; inherited
+`--yes` cannot authorize newly discovered retirement/reconciliation work. Explicit
+manual resume with `--repair --yes` can approve a freshly reviewed supported plan.
+Package success requires durable zero-exit command evidence plus verified
+postconditions, not merely a linked HEAD. Changed install state without that
+evidence is compensated/refused; exact no-partial retries can be supported.
+See [journal and interrupted work](guided-updates.md#durable-journal-and-interrupted-work).
+There is no `--rollback` command: verified compensating HEAD-build recovery
+restores exact observed links only when safe, not tap history or dependencies.
+Unknown partial HEAD kegs remain evidence, without automatic retry, activation
+or deletion. Preserve the reported journal and stop for review when refused.
+
+Preserve any installed tap's user-owned dirty changes separately from the
+development clone. A clone's cleanliness or uncommitted work does not describe
+or repair installed tap state. Checkout preparation does not deploy guards to an
+older installed Arcana. No deployment is recorded
+by this runbook; publishing, reviewed checkout bootstrap and machine acceptance
+each require explicit execution approval. Do not switch sources or restart apps
+as rename recovery; any later source-selection change needs separate consent.
 
 If only publication is delayed, keep using the existing installed tap/manager and
 do not apply the new bootstrap configuration. Source preparation is reversible

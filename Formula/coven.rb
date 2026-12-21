@@ -22,6 +22,16 @@ class Coven < Formula
     <<~EOS
       coven is a native executable and does not require Python or a legacy runner.
 
+      Installation does not enable Kitsune integration or provider hooks, rewrite
+      integration receipts, or restart applications. With compatible Kitsune,
+      source-only Coven integration is opt-in: startup discovery can invoke the
+      intended public command and pin the selected native payload.
+
+      Explicit runtime configurations and managed receipts retain their executable
+      and state root; Arcana source selection does not rewrite those pins. Follow
+      upstream's guarded handoff procedure before changing managed routes, then
+      restart Kitsune and open new panes or reload affected providers as needed.
+
       New workspaces default to the Herdr multiplexer. Install Herdr or tmux
       and the configured agent commands separately as needed by your workspace.
       Local init and task commands do not require a multiplexer.
@@ -33,6 +43,8 @@ class Coven < Formula
 
     with_env(PATH: "", COVEN_HOME: nil, COVEN_EXAMPLES_DIR: nil,
              COVEN_COMMAND: nil, ARCANA_PUBLIC_COVEN: nil) do
+      assert_match "--state-root", shell_output("#{bin}/coven integration runtime --help")
+      assert_match "--from-kitsune", shell_output("#{bin}/coven agent report-native --help")
       workspace = testpath/"test-coven"
       system bin/"coven", "init", workspace, "--blank", "--agents", "orchestrator,architect"
       system bin/"coven", "refresh", workspace

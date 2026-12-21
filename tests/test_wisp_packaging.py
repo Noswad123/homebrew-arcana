@@ -32,6 +32,44 @@ class WispPackagingTests(unittest.TestCase):
         self.assertIn('helper = OS.mac? ? "wisp-hint-macos" : "wisp-hint-linux"', test)
         self.assertIn('assert_predicate bin/helper, :executable?', test)
 
+    def test_doctor_uses_isolated_socket_and_packaged_helper(self):
+        formula = (ROOT / "Formula" / "wisp.rb").read_text()
+        test = formula.split("  test do\n", 1)[1]
+        doctor = test.index('shell_output("#{bin}/wisp doctor")')
+        for setup in ('helper = OS.mac? ? "wisp-hint-macos" : "wisp-hint-linux"',
+                      'ENV["WISP_SOCKET_PATH"] = (testpath/"wispd.sock").to_s',
+                      'ENV["WISP_HINT_HELPER"] = (bin/helper).to_s'):
+            self.assertLess(test.index(setup), doctor)
+        self.assertLess(test.index('helper = OS.mac?'),
+                        test.index('ENV["WISP_HINT_HELPER"]'))
+        self.assertNotIn('assert_match "  native hint: dependencies ok', test)
+        self.assertNotIn('shell_output("#{bin}/#{helper}', test)
+
+    def test_linux_caveats_keep_distro_gtk3_dependencies_conditional(self):
+        formula = (ROOT / "Formula" / "wisp.rb").read_text()
+        caveats = formula.split("  def caveats\n", 1)[1].split("  test do\n", 1)[0]
+        linux = caveats.split("#{if OS.linux?\n", 1)[1].split("end}", 1)[0]
+        for expected in ("/usr/bin/python3", "distro-provided", "PyGObject", "Pycairo",
+                         "GTK 3 (Gtk/Gdk 3.0)", "gtk-layer-shell (GtkLayerShell 0.1)",
+                         "not Homebrew Python packages",
+                         "pacman -S python-gobject python-cairo gtk3 gtk-layer-shell"):
+            self.assertIn(expected, linux)
+        for forbidden in ("GTK4", "GTK 4", 'depends_on "pygobject',
+                          'depends_on "py3cairo', 'depends_on "gtk',
+                          'depends_on "python'):
+            self.assertNotIn(forbidden, formula)
+
+    def test_doctor_caveats_distinguish_imports_from_display_validation(self):
+        formula = (ROOT / "Formula" / "wisp.rb").read_text()
+        caveats = formula.split("  def caveats\n", 1)[1].split("  test do\n", 1)[0]
+        self.assertIn("A platform-native helper is bundled; use wisp doctor for diagnostics.",
+                      caveats)
+        linux = caveats.split("#{if OS.linux?\n", 1)[1].split("end}", 1)[0]
+        for expected in ("wisp doctor runs the helper with --check for imports only",
+                         "without opening a panel", "display not checked",
+                         "does not validate a Wayland session or compositor support"):
+            self.assertIn(expected, linux)
+
     def test_caveats_and_readme_explain_passive_palette_and_optional_menu(self):
         formula = (ROOT / "Formula" / "wisp.rb").read_text()
         readme = (ROOT / "README.md").read_text()
