@@ -70,7 +70,8 @@ class ArcanaUpdateTest < Minitest::Test
       if name == "arcana"
         share = File.join(base, "share/arcana")
         FileUtils.mkdir_p(share)
-        %w[arcana-update.rb arcana-brew-helper.rb arcana-source.rb arcana-dispatch.rb].each do |file|
+        %w[arcana-update.rb arcana-brew-helper.rb arcana-source.rb arcana-dispatch.rb
+           arcana-watch.rb arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb].each do |file|
           FileUtils.cp(File.join(ROOT, "scripts", file), File.join(share, file))
         end
         FileUtils.cp(File.join(ROOT, "tools.yaml"), File.join(share, "tools.yaml"))
@@ -962,6 +963,44 @@ class ArcanaUpdateTest < Minitest::Test
     manager = journal["operations"].find { |op| op["name"] == "arcana" }
     assert_equal manager["bundle_before"], manager["bundle_after"]
     assert_equal "HEAD-new", @backend.snapshot("library")["linked"]
+  end
+
+  %w[arcana-watch.rb arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb].each do |file|
+    define_method("test_replacement_missing_#{file}_cannot_verify_or_handoff") do
+      path = File.join(@backend.keg("arcana", "HEAD-manager"), "share/arcana", file)
+      bytes = File.binread(path)
+      @backend.changed_bundle = true
+      @backend.hook = lambda do |phase, op, args|
+        File.unlink(path) if phase == :after && op == "upgrade" && args.last == "#{NEW}/arcana"
+      end
+      refused(/verified manager bundle incomplete: .*#{Regexp.escape(file)}/, command: "update")
+      assert_equal %w[update upgrade], @backend.mutations.map { |call| call[1] }
+      assert_empty @backend.handoffs
+      manager = journal["operations"].find { |op| op["name"] == "arcana" }
+      refute_equal "done", manager["stage"]
+      assert_nil manager["bundle_after"]
+      refute_equal "complete", journal["status"]
+    ensure
+      File.binwrite(path, bytes) if path && bytes
+    end
+
+    define_method("test_handoff_drift_in_#{file}_refuses_resume_without_mutations") do
+      @backend.changed_bundle = true
+      assert_raises(Transfer) { run_workflow(command: "update") }
+      ENV["ARCANA_UPDATE_HANDOFF_TOKEN"] = journal["token"]
+      installed_context
+      path = File.join(File.dirname(@manifest), file)
+      bytes = File.binread(path)
+      File.open(path, "a") { |io| io.puts "# bundle drift" }
+      log = @backend.mutations.dup
+      refused(/handoff installed bundle changed/, command: "update", resume: true)
+      assert_equal log, @backend.mutations
+      assert_equal 1, @backend.handoffs.size
+      refute journal["handoff"]["accepted"]
+      assert_equal "handoff", journal["status"]
+    ensure
+      File.binwrite(path, bytes) if path && bytes
+    end
   end
 
   def test_changed_bundle_handoff_clears_override_and_binds_token_args_and_installed_paths

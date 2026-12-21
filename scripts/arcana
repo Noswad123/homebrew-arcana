@@ -16,7 +16,8 @@ def candidate_manifest_paths
     ENV["ARCANA_TOOLS_YAML"],
     File.join(File.expand_path("..", __dir__), "tools.yaml"),
     File.expand_path("../share/arcana/tools.yaml", __dir__),
-    File.expand_path("../share/arcana/tools.yaml", File.realpath(__dir__))
+    File.expand_path("../share/arcana/tools.yaml", File.realpath(__dir__)),
+    File.expand_path("../share/arcana/tools.yaml", File.dirname(File.realpath(__FILE__)))
   ].compact
 end
 
@@ -70,7 +71,9 @@ def usage
       self-update
                 Update arcana itself, then use the new version next run
       doctor    Check tools.yaml against Formula/ and Casks/ and report install state
+                --watch validates watch metadata only; see doctor --watch --help
       list      Print tools from tools.yaml
+      check     Collect enabled project releases/changelogs; see check --help
       source    Select dev/brew payloads; see arcana source --help
 
     Options:
@@ -749,6 +752,40 @@ def command_doctor(data, options)
 
   print_install_state(data, options)
   exit(failures.empty? ? 0 : 1)
+end
+
+if ARGV.first == "check"
+  begin
+    script_dir = File.dirname(File.realpath(__FILE__))
+    collect_module = [File.join(__dir__, "arcana-collect.rb"),
+                      File.expand_path("../share/arcana/arcana-collect.rb", __dir__),
+                      File.expand_path("../share/arcana/arcana-collect.rb", script_dir)]
+                     .find { |path| File.file?(path) }
+    raise LoadError, "collection module not found; reinstall arcana" unless collect_module
+    require collect_module
+    exit ArcanaCollect.run(ARGV.drop(1), manifest_path: ENV.fetch("ARCANA_TOOLS_YAML", MANIFEST_PATH))
+  rescue LoadError, SystemCallError, IOError
+    warn "arcana check: cannot load collection module; reinstall arcana"
+    exit 1
+  end
+end
+
+if ARGV.first == "doctor" && ARGV.drop(1).any? { |arg| arg == "--watch" || arg.start_with?("--watch=") }
+  begin
+    script_dir = File.dirname(File.realpath(__FILE__))
+    watch_module = [File.join(__dir__, "arcana-watch.rb"),
+                    File.expand_path("../share/arcana/arcana-watch.rb", __dir__),
+                    File.expand_path("../share/arcana/arcana-watch.rb", script_dir)]
+                   .find { |path| File.file?(path) }
+    raise LoadError, "watch module not found; reinstall arcana" unless watch_module
+    require watch_module
+    # An explicit watch manifest must not silently fall back to the bundled one.
+    watch_manifest = ENV.fetch("ARCANA_TOOLS_YAML", MANIFEST_PATH)
+    exit ArcanaWatch.run(ARGV.drop(1), manifest_path: watch_manifest)
+  rescue LoadError, SystemCallError, IOError => e
+    warn "arcana doctor --watch: #{e.message}"
+    exit 1
+  end
 end
 
 if ARGV.first == "source"

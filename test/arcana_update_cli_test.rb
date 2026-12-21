@@ -14,7 +14,8 @@ class ArcanaUpdateCliTest < Minitest::Test
   SCRIPT = File.join(ROOT, "scripts", "arcana")
   CANONICAL = "noswad123/arcana"
   LEGACY = "noswad123/jamal-arcana"
-  MODULES = %w[arcana-update.rb arcana-brew-helper.rb arcana-source.rb arcana-dispatch.rb].freeze
+  MODULES = %w[arcana-update.rb arcana-brew-helper.rb arcana-source.rb arcana-dispatch.rb
+               arcana-watch.rb arcana-collect.rb arcana-collect-state.rb arcana-collect-adapters.rb].freeze
 
   # Implements the wire protocol, not the helper's Homebrew-private Ruby APIs.
   # Every invocation is logged before dispatch; mutations and unknown calls abort.
@@ -64,6 +65,17 @@ class ArcanaUpdateCliTest < Minitest::Test
     File.symlink(uname, File.join(@bin, "uname")) if uname
     File.write(File.join(@bin, "brew"), "#!#{RbConfig.ruby} --disable=gems\n#{FAKE_BREW}")
     File.chmod(0o755, File.join(@bin, "brew"))
+    @guard = File.join(@dir, "network-guard.rb")
+    @network_log = File.join(@dir, "network.log")
+    File.write(@guard, <<~'RUBY')
+      require "net/http"
+      Net::HTTP.singleton_class.prepend(Module.new do
+        def new(*)
+          File.write(ENV.fetch("NETWORK_TRAP_LOG"), "forbidden network operation")
+          raise "network is forbidden in CLI tests"
+        end
+      end)
+    RUBY
     FileUtils.cp_r(File.join(ROOT, "Formula"), File.join(@dir, "Formula"))
     @manifest = { "tap" => "Noswad123/arcana", "formulae" => %w[arcana tool].map do |name|
       { "name" => name, "update_channel" => "head" }
@@ -79,6 +91,7 @@ class ArcanaUpdateCliTest < Minitest::Test
       "FAKE_BREW_FIXTURE" => File.join(@dir, "fixture.json"),
       "FAKE_BREW_LOG" => File.join(@dir, "brew.jsonl")
     }
+    @env["NETWORK_TRAP_LOG"] = @network_log
   end
 
   def teardown
@@ -135,10 +148,11 @@ class ArcanaUpdateCliTest < Minitest::Test
     write_fixture unless @fixture
     FileUtils.rm_f(@env.fetch("FAKE_BREW_LOG"))
     before = File.binread(@env.fetch("FAKE_BREW_FIXTURE"))
-    @output, @status = Open3.capture2e(@env, RbConfig.ruby, "--disable=gems", "-x", script, *args,
+    @output, @status = Open3.capture2e(@env, RbConfig.ruby, "--disable=gems", "-r", @guard, "-x", script, *args,
                                      chdir: @dir, unsetenv_others: true, stdin_data: "")
     @calls = File.exist?(@env.fetch("FAKE_BREW_LOG")) ? File.readlines(@env.fetch("FAKE_BREW_LOG")).map { |line| JSON.parse(line) } : []
     assert_equal before, File.binread(@env.fetch("FAKE_BREW_FIXTURE")), "fixture was mutated"
+    refute_path_exists @network_log, "CLI attempted network access"
   end
 
   def assert_exit(code)
@@ -311,6 +325,9 @@ class ArcanaUpdateCliTest < Minitest::Test
       assert_path_exists File.join(share, relative)
     end
     @manifest = YAML.safe_load(File.read(File.join(share, "tools.yaml")))
+    relationships = @manifest.fetch("watch").fetch("relationships")
+    refute_empty relationships
+    relationships.each { |item| assert_equal false, item.fetch("enabled") }
     write_fixture(stable: "coven")
     @env["ARCANA_TOOLS_YAML"] = nil
     public_bin = File.join(@dir, "public", "bin")
@@ -328,6 +345,23 @@ class ArcanaUpdateCliTest < Minitest::Test
         assert args.last.start_with?(File.join(share, "Formula") + "/"), args.inspect
         refute_includes args.last, ROOT
       end
+
+      invoke("doctor", "--watch", "--format", "json", script: script)
+      assert_exit 0
+      watch = JSON.parse(@output)
+      assert_equal relationships.size, watch.fetch("relationships").size
+      watch.fetch("relationships").each { |item| assert_equal false, item.fetch("enabled") }
+      assert_empty @calls
+      assert_read_only
+
+      invoke("check", "--all", "--format", "json", script: script)
+      assert_exit 0
+      result = JSON.parse(@output)
+      assert_equal "disabled", result.fetch("status")
+      assert_empty result.fetch("sources")
+      result.fetch("apps").each_value { |item| assert_equal "disabled", item.fetch("status") }
+      assert_empty @calls
+      assert_read_only
     end
 
     # Source help must load source + dispatch without depending on updater/brew.

@@ -91,3 +91,44 @@ optional:
       installed_name: aerospace
       platforms: [macos]
       description: Optional window manager used by wisp floating-window workflows.
+
+# Collection is opt-in. Keep examples disabled until source access/coverage is reviewed.
+# `sources` above continues to mean executable dev/Homebrew selection.
+watch:
+  version: 1
+  projects:
+    - id: herdr
+      adapter: github-releases
+      url: https://github.com/herdrdev/herdr
+    - id: opencode
+      adapter: github-releases
+      url: https://github.com/anomalyco/opencode
+    - id: rex
+      adapter: rex-changelog
+      url: https://www.superlogical.com/rex/changelog
+  relationships:
+    - id: kitsune-herdr
+      app: kitsune
+      source: herdr
+      type: upstream
+      rationale: Documented Herdr fork with a verified shared ancestor; review upstream changes before deciding on adoption.
+      enabled: false
+      interests: [terminal-workspaces, input, rendering]
+      channels: [stable, prerelease]
+    - id: kitsune-rex
+      app: kitsune
+      source: rex
+      type: peer
+      rationale: Unrelated terminal product; compare useful capabilities without assuming Git ancestry or a missing feature.
+      enabled: false
+      interests: [terminal-workspaces, automation, recovery]
+      channels: [stable, prerelease]
+      platforms: [server, mac, ios, windows]
+    - id: djinn-opencode
+      app: djinn
+      source: opencode
+      type: upstream
+      rationale: OpenCode-derived embedded UI documentation and license identify this project; exact imported revision remains unverified.
+      enabled: false
+      interests: [agent-ui, native-execution]
+      channels: [stable, prerelease]

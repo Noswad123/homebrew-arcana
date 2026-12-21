@@ -1058,7 +1058,9 @@ module ArcanaUpdate
       opt = File.join(inv["prefix"], "opt", "arcana")
       raise Error, "manager opt does not resolve to observed keg" unless File.realpath(opt) == base
       files = ["bin/arcana", "share/arcana/tools.yaml", "share/arcana/arcana-update.rb",
-               "share/arcana/arcana-brew-helper.rb", "share/arcana/arcana-source.rb", "share/arcana/arcana-dispatch.rb"]
+               "share/arcana/arcana-brew-helper.rb", "share/arcana/arcana-source.rb", "share/arcana/arcana-dispatch.rb",
+               "share/arcana/arcana-watch.rb", "share/arcana/arcana-collect.rb",
+               "share/arcana/arcana-collect-state.rb", "share/arcana/arcana-collect-adapters.rb"]
       hashes = files.to_h do |relative|
         path = File.join(opt, relative)
         unless File.file?(path) && File.realpath(path).start_with?("#{base}/") && File.size(path) <= 1024 * 1024
