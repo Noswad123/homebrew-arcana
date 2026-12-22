@@ -312,6 +312,9 @@ or fall back when a target disappears. Runtime code is copied into user-owned
 state, so removing the source checkout or upgrading Arcana does not remove it.
 Arcana's launchers use an absolute Ruby interpreter; Homebrew Ruby uses its
 stable `opt` path when available rather than a version-pinned Cellar path.
+Existing launchers retain their interpreter when management runs under a different
+Ruby. Diagnostics check that interpreter's file/executable readiness without
+running it; they do not prove Ruby version or application compatibility.
 
 Payload layout:
 
@@ -367,7 +370,9 @@ can continue to work while management targets the new directory.
 ### Existing installations and migration boundaries
 
 **Existing files and symlinks are never overwritten**, including broken symlinks.
-Only exact Arcana-owned launchers can be reused. There is deliberately no
+Only launchers with the exact Arcana body and a valid absolute interpreter
+shebang can be reused; the interpreter must still be an executable file but need
+not match management's Ruby. There is deliberately no
 `--force`: preview the operation, preserve existing files, and resolve conflicts
 explicitly before retrying. Invalid or unsupported state is also refused rather
 than replaced.

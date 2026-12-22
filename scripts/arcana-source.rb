@@ -134,9 +134,29 @@ module ArcanaSource
     File.exist?(path) || File.symlink?(path)
   end
 
+  def self.file_error(path, content, executable = false)
+    return "not a regular non-symlink file" unless File.file?(path) && !File.symlink?(path)
+    return "not executable" if executable && !File.executable?(path)
+
+    actual = File.binread(path)
+    return actual == content ? nil : "content mismatch" unless executable
+
+    # Launchers retain the Ruby selected when they were created. Management may
+    # now run under another Ruby; validate the fixed shebang format and complete
+    # body independently, without executing the interpreter or rewriting files.
+    header, body = actual.split("\n", 2)
+    interpreter = /\A#!(\/[^\s\0]+) --disable=gems\z/.match(header.to_s)
+    unless interpreter && ArcanaDispatch.absolute?(interpreter[1]) && body == content.split("\n", 2)[1]
+      return "content mismatch"
+    end
+    ruby = interpreter[1]
+    return "missing or non-executable interpreter #{ruby}" unless File.file?(ruby) && File.executable?(ruby)
+
+    nil
+  end
+
   def self.owned_file?(path, content, executable = false)
-    File.file?(path) && !File.symlink?(path) && File.read(path) == content &&
-      (!executable || File.executable?(path))
+    file_error(path, content, executable).nil?
   end
 
   def self.publication_errors(files)
@@ -165,15 +185,18 @@ module ArcanaSource
       app["commands"].each do |command, target|
         launcher = app["launchers"].fetch(command)
         expected = ArcanaDispatch.wrapper(state_path, id, command, app["runtime"])
+        reason = present?(launcher) ? file_error(launcher, expected, true) : nil
         health = if !present?(launcher)
                    "missing dispatcher"
-                 elsif owned_file?(launcher, expected, true)
+                 elsif reason.nil?
                    "dispatcher"
                  else
                    "invalid dispatcher"
                  end
         puts "  #{command} -> #{target} [#{health}]"
-        errors << "#{command}: #{health} #{launcher}" unless health == "dispatcher"
+        unless health == "dispatcher"
+          errors << "#{command}: #{health} #{launcher}#{reason ? " (#{reason})" : ''}"
+        end
       end
       app["companions"].each { |command, target| puts "  companion #{command} -> #{target}" }
       app["environment"].each { |key, target| puts "  #{key}=#{target} (unless explicitly set)" }

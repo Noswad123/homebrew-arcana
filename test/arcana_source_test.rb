@@ -643,6 +643,85 @@ class ArcanaSourceTest < Minitest::Test
     assert_no_brew
   end
 
+  def test_diagnostics_and_reselection_preserve_launchers_created_with_another_ruby
+    Dir.mktmpdir("arcana-ruby-") do |directory|
+      ruby = File.join(directory, "ruby")
+      File.symlink(RbConfig.ruby, ruby)
+      checkout = copy_checkout
+      File.open(File.join(checkout, "scripts", "arcana-dispatch.rb"), "a") do |file|
+        file.puts("\nmodule ArcanaDispatch; def self.interpreter; #{ruby.dump}; end; end")
+      end
+      success(cli("use", "dev", "alpha", "--dev-root", @dev,
+                  script: File.join(checkout, "scripts", "arcana")))
+      launchers = state["apps"]["alpha"]["launchers"].values
+      assert launchers.all? { |path| File.binread(path).start_with?("#!#{ruby} --disable=gems\n") }
+      original = launchers.map { |path| [File.binread(path), File.stat(path).ino, File.stat(path).mtime] }
+      before = snapshot
+      %w[status doctor].each do |command|
+        assert_match(/\[dispatcher\]/, success(cli(command)))
+        assert_equal before, snapshot
+      end
+      success(cli("use", "brew", "alpha", "--brew-prefix", @brew, "--dry-run"))
+      assert_equal before, snapshot
+      success(select("brew", "alpha"))
+      assert_equal original, launchers.map { |path| [File.binread(path), File.stat(path).ino, File.stat(path).mtime] }
+      assert_equal "brew/alpha/alpha", JSON.parse(success(launch("alpha")))["payload"]
+      success(cli("doctor"))
+      File.unlink(ruby)
+      File.write(ruby, "# No executable interpreter remains.\n")
+      assert_launcher_rejected("missing or non-executable interpreter")
+      File.unlink(ruby)
+      Dir.mkdir(ruby)
+      assert_launcher_rejected("missing or non-executable interpreter")
+      assert_no_brew
+    end
+  end
+
+  def test_launcher_validation_rejects_invalid_files_without_changing_them
+    success(select("dev", "alpha"))
+    path = File.join(@bin, "alpha")
+    original = File.binread(path)
+    body = original.split("\n", 2)[1]
+    invalid = {
+      "content mismatch" => [
+        original + "\n# Edited launcher.\n",
+        "#!/usr/bin/env ruby --disable=gems\n#{body}",
+        "#!relative/ruby --disable=gems\n#{body}",
+        "#!#{RbConfig.ruby} --disable=gems --extra-option\n#{body}",
+        "#!#{RbConfig.ruby}\n#{body}",
+        "#!#{RbConfig.ruby} --disable=gems\n# arcana-source-launcher-v1\n"
+      ],
+      "missing or non-executable interpreter" => [
+        "#!/nonexistent/arcana-test-ruby --disable=gems\n#{body}",
+        "#!#{File::NULL} --disable=gems\n#{body}"
+      ]
+    }
+    invalid.each do |reason, contents|
+      contents.each do |content|
+        File.binwrite(path, content)
+        assert_launcher_rejected(reason)
+      end
+    end
+    File.binwrite(path, original)
+    File.chmod(0o644, path)
+    assert_launcher_rejected("not executable")
+    File.unlink(path)
+    File.symlink(File.join(@bin, "alpha-extra"), path)
+    assert_launcher_rejected("not a regular non-symlink file")
+    assert_no_brew
+  end
+
+  def assert_launcher_rejected(reason)
+    before = snapshot
+    %w[status doctor].each do |command|
+      output = failure(cli(command), 1, /invalid dispatcher/)
+      assert_includes output, reason
+      assert_equal before, snapshot
+    end
+    failure(select("brew", "alpha"), 1, /refusing unmanaged or invalid file/)
+    assert_equal before, snapshot
+  end
+
   %w[linux macos].each do |platform|
     define_method("test_platform_companion_environment_and_overrides_on_#{platform}") do
       alpha = @data["formulae"].first
